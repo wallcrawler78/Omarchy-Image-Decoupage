@@ -3,6 +3,7 @@
 #include "core/Exporter.h"
 #include "theme/IconLoader.h"
 #include "ui/AiPromptPopup.h"
+#include "ui/SettingsDialog.h"
 #include "ui/SpringAnimator.h"
 
 #include <QAbstractButton>
@@ -1214,7 +1215,13 @@ void MainWindow::applyThemeAndIcons()
     const ThemePalette pal = effectivePalette();
     const QColor accentOverride = effectiveAccentOverride();
 
-    QString qss = m_theme.buildStyleSheet(m_config.chromeOpacity, accentOverride);
+    QString qss;
+    if (m_config.followOmarchyTheme) {
+        qss = m_theme.buildStyleSheet(m_config.chromeOpacity, accentOverride);
+    } else {
+        OmarchyTheme fallbackTheme;
+        qss = fallbackTheme.buildStyleSheet(m_config.chromeOpacity, accentOverride);
+    }
     const QColor accent = pal.accent.isValid() ? pal.accent : QColor(0x7a, 0xa2, 0xf7);
     const QColor markupAccent =
         pal.ansi[5].isValid() ? pal.ansi[5] : QColor(0xbb, 0x9a, 0xf7);
@@ -2501,7 +2508,10 @@ void MainWindow::openSettingsDialog()
         m_settingsDialogHook();
         return;
     }
-    showStatusHint(QStringLiteral("Settings panel hook ready (Ctrl+,)."));
+
+    SettingsDialog dlg(m_config, m_keybinds, m_theme, *m_providerRegistry, this);
+    connect(&dlg, &SettingsDialog::configApplied, this, &MainWindow::applyConfigChanges);
+    dlg.exec();
 }
 
 void MainWindow::setSettingsDialogHook(std::function<void()> hook)

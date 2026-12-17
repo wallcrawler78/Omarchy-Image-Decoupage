@@ -612,7 +612,15 @@ QRect CanvasView::clampAiSlotRect(const ChunkModel& chunks,
 
 ThemePalette CanvasView::currentPalette() const
 {
-    return m_theme ? m_theme->palette() : OmarchyTheme::tokyoNightFallback();
+    const bool follow = !m_config || m_config->followOmarchyTheme;
+    ThemePalette pal = (follow && m_theme) ? m_theme->palette() : OmarchyTheme::tokyoNightFallback();
+    if (m_config && !m_config->customAccentHex.trimmed().isEmpty()) {
+        const QColor overrideCol(m_config->customAccentHex.trimmed());
+        if (overrideCol.isValid()) {
+            pal.accent = overrideCol;
+        }
+    }
+    return pal;
 }
 
 QSize CanvasView::sourceFrameSize() const
