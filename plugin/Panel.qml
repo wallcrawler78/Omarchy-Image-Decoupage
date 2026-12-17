@@ -1,112 +1,174 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
+import qs.Commons
 import qs.Commons as Commons
-import qs.Ui as Ui
+import qs.Ui
 
-Ui.Panel {
+Panel {
     id: root
-
     moduleName: "io.github.wallcrawler78.omarchy-image-decoupage"
+    ipcTarget: "decoupage"
     manageIpc: false
 
-    property var anchorItem: null
-    property var hostWidget: null
-    readonly property var barIdentity: hostWidget || root
-
-    readonly property color bgColor: Commons.Color.popups && Commons.Color.popups.background
-        ? Commons.Color.popups.background
-        : (Commons.Color.background ? Commons.Color.background : "#1a1b26")
-    readonly property color borderColor: Commons.Color.popups && Commons.Color.popups.border
-        ? Commons.Color.popups.border
-        : Qt.rgba(fgColor.r, fgColor.g, fgColor.b, 0.16)
-    readonly property color fgColor: Commons.Color.popups && Commons.Color.popups.text
-        ? Commons.Color.popups.text
-        : (Commons.Color.foreground ? Commons.Color.foreground : "#c0caf5")
-    readonly property color mutedColor: Commons.Color.muted ? Commons.Color.muted : "#787c99"
-    readonly property color accentColor: Commons.Color.accent ? Commons.Color.accent : "#7aa2f7"
-    readonly property color surfaceColor: Qt.lighter(bgColor, 1.18)
-    readonly property color cardHoverColor: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.15)
-    readonly property real cardRadius: Commons.Style.cornerRadius !== undefined
-        ? Math.min(Math.max(Commons.Style.cornerRadius, 6), 12)
-        : 8
-
+    property bool centredOnBar: false
+    property bool cursorActive: false
+    property int cursorIndex: 0
+    property double nowSec: Date.now() / 1000
     property var recentSessions: []
 
-    function open() {
-        recentFileView.reload();
-        if (root.controller && typeof root.controller.show === "function") {
-            root.controller.show();
+    readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+    readonly property color dim: Qt.darker(foreground, 1.55)
+    readonly property color accentColor: Commons.Color.accent ? Commons.Color.accent : "#7aa2f7"
+    readonly property color surfaceColor: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.05)
+    readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+
+    readonly property real iconSizeSetting: Math.max(12, Math.min(24, Number(setting("iconSize", 18))))
+    readonly property real barIconSize: {
+        var base = Style.bar && Style.bar.iconSize > 0
+            ? Math.max(Style.space(16), Style.bar.iconSize * 1.25)
+            : Style.space(18);
+        return Math.round(base * iconSizeSetting / 18);
+    }
+
+    readonly property var captureActions: [
+        { id: "region",     mode: "region",     label: "Region",             sub: "Slurp area",    icon: "region" },
+        { id: "window",     mode: "window",     label: "Window",             sub: "Pick window",   icon: "window" },
+        { id: "fullscreen", mode: "fullscreen", label: "Fullscreen",         sub: "Active screen", icon: "fullscreen" },
+        { id: "scroll",     mode: "scroll",     label: "Scroll (Long Page)", sub: "Tall capture",  icon: "scroll" },
+        { id: "clipboard",  mode: "clipboard",  label: "From Clipboard",     sub: "Paste PNG",     icon: "clipboard" },
+        { id: "open",       mode: "open",       label: "Open Image...",      sub: "PNG / session", icon: "open" }
+    ]
+
+    // Flat navigable list for keyboard cursor: 6 capture actions + recent sessions + settings.
+    readonly property int totalCursorItems: captureActions.length + recentSessions.length + 1
+
+    implicitWidth: button.implicitWidth
+    implicitHeight: button.implicitHeight
+
+    function inMiddleOfBar() {
+        var window = root.QsWindow.window;
+        if (!window) {
+            return false;
+        }
+        var vertical = root.bar && root.bar.vertical;
+        var at = root.mapToItem(null, root.width / 2, root.height / 2);
+        var span = vertical ? window.height : window.width;
+        var middle = vertical ? at.y : at.x;
+        return span > 0 && middle > span / 3 && middle < span * 2 / 3;
+    }
+
+    function openPanel() {
+        root.centredOnBar = root.inMiddleOfBar();
+        root.open();
+        if (root.centredOnBar) {
+            Qt.callLater(function() {
+                if (root.opened && root.bar && typeof root.bar.setCenterHoverRevealSuppressed === "function") {
+                    root.bar.setCenterHoverRevealSuppressed(true);
+                }
+            });
         }
     }
 
-    function close() {
-        if (root.controller && typeof root.controller.hide === "function") {
-            root.controller.hide();
-        }
-    }
-
-    function toggle() {
+    function togglePanel() {
         if (root.opened) {
             root.close();
         } else {
-            root.open();
+            root.openPanel();
         }
     }
 
-    function switchPanel(direction) {
-        if (root.bar && typeof root.bar.switchPanelFrom === "function") {
-            return root.bar.switchPanelFrom(root.barIdentity, direction);
+    function moveCursor(dx, dy) {
+        cursorActive = true;
+        var total = root.totalCursorItems;
+        if (total <= 0) {
+            return;
         }
-        return false;
+        var nActions = root.captureActions.length;
+        var idx = cursorIndex;
+        if (idx < nActions) {
+            if (dx !== 0) {
+                var col = idx % 2;
+                var nextCol = Math.max(0, Math.min(1, col + dx));
+                var candidate = idx - col + nextCol;
+                if (candidate < nActions) {
+                    idx = candidate;
+                }
+            }
+            if (dy !== 0) {
+                var nextIdx = idx + dy * 2;
+                if (nextIdx >= 0 && nextIdx < nActions) {
+                    idx = nextIdx;
+                } else if (dy > 0) {
+                    idx = nActions;
+                }
+            }
+        } else {
+            if (dy < 0 && idx === nActions) {
+                idx = Math.max(0, nActions - 2);
+            } else if (dy !== 0) {
+                idx = Math.max(0, Math.min(total - 1, idx + dy));
+            }
+        }
+        cursorIndex = Math.max(0, Math.min(total - 1, idx));
     }
 
-    function closePanel() {
-        root.close();
+    function activateIndex(idx) {
+        var nActions = root.captureActions.length;
+        if (idx >= 0 && idx < nActions) {
+            root.launchCapture([root.captureActions[idx].mode]);
+            return;
+        }
+        var recentIdx = idx - nActions;
+        if (recentIdx >= 0 && recentIdx < root.recentSessions.length) {
+            root.launchCapture(["session", root.recentSessions[recentIdx].sessionDir]);
+            return;
+        }
+        root.launchCapture(["settings"]);
     }
 
     function recentFilePath() {
-        const xdgData = Quickshell.env("XDG_DATA_HOME");
+        var xdgData = Quickshell.env("XDG_DATA_HOME");
         if (xdgData && xdgData.length > 0) {
             return xdgData + "/omarchy-decoupage/recent.json";
         }
-        const home = Quickshell.env("HOME");
+        var home = Quickshell.env("HOME");
         return (home && home.length > 0 ? home : "/tmp") + "/.local/share/omarchy-decoupage/recent.json";
     }
 
     function launchCapture(args) {
-        const cmdArgs = Array.isArray(args) ? args : [args];
-        captureProc.command = [
+        var cmdArgs = Array.isArray(args) ? args : [args];
+        root.close();
+        Quickshell.execDetached([
             "/bin/sh",
             "-c",
             "cmd=$(command -v omarchy-decoupage-capture || printf '%s/.local/bin/omarchy-decoupage-capture' \"$HOME\"); exec \"$cmd\" \"$@\"",
             "omarchy-decoupage-capture"
-        ].concat(cmdArgs);
-        captureProc.startDetached();
-        closePanel();
+        ].concat(cmdArgs));
     }
 
     function parseRecentJson() {
         try {
-            const raw = recentFileView.text();
+            var raw = recentFileView.text();
             if (!raw || raw.trim().length === 0) {
                 root.recentSessions = [];
                 return;
             }
-            const parsed = JSON.parse(raw);
+            var parsed = JSON.parse(raw);
             if (!Array.isArray(parsed)) {
                 root.recentSessions = [];
                 return;
             }
-            const out = [];
-            for (let i = 0; i < parsed.length && out.length < 5; ++i) {
-                const item = parsed[i];
+            var out = [];
+            for (var i = 0; i < parsed.length && out.length < 5; ++i) {
+                var item = parsed[i];
                 if (!item || !item.sessionDir) {
                     continue;
                 }
-                const fallbackTitle = String(item.sessionDir).split("/").filter(Boolean).pop() || "Session";
+                var fallbackTitle = String(item.sessionDir).split("/").filter(Boolean).pop() || "Session";
                 out.push({
                     sessionDir: String(item.sessionDir),
                     title: item.title && String(item.title).length > 0 ? String(item.title) : fallbackTitle,
@@ -122,37 +184,49 @@ Ui.Panel {
         }
     }
 
-    function formatRelativeTime(isoString) {
+    function formatRelativeTime(isoString, nowSeconds) {
         if (!isoString || isoString.length === 0) {
             return "";
         }
-        const parsedMs = Date.parse(isoString);
+        var parsedMs = Date.parse(isoString);
         if (isNaN(parsedMs)) {
             return "";
         }
-        const diffSec = Math.max(0, Math.floor((Date.now() - parsedMs) / 1000));
+        var diffSec = Math.max(0, Math.floor(nowSeconds - parsedMs / 1000));
         if (diffSec < 60) {
             return "just now";
         }
-        const diffMin = Math.floor(diffSec / 60);
+        var diffMin = Math.floor(diffSec / 60);
         if (diffMin < 60) {
             return diffMin + "m ago";
         }
-        const diffHr = Math.floor(diffMin / 60);
+        var diffHr = Math.floor(diffMin / 60);
         if (diffHr < 24) {
             return diffHr + "h ago";
         }
-        const diffDays = Math.floor(diffHr / 24);
+        var diffDays = Math.floor(diffHr / 24);
         if (diffDays < 7) {
             return diffDays + "d ago";
         }
         return isoString.slice(0, 10);
     }
 
-    function svgIconUri(kind, strokeColor) {
-        const hex = (strokeColor ? strokeColor.toString() : "#c0caf5").replace("#", "%23");
-        const acc = (root.accentColor ? root.accentColor.toString() : "#7aa2f7").replace("#", "%23");
-        let body = "";
+    function colorToEncodedHex(colorValue, fallbackHex) {
+        var s = colorValue ? colorValue.toString() : "";
+        if (!s || s.length === 0) {
+            s = fallbackHex;
+        }
+        // Qt's color.toString() can return #aarrggbb for translucent colors; strip alpha for SVG stroke.
+        if (s.length === 9 && s.charAt(0) === "#") {
+            s = "#" + s.slice(3);
+        }
+        return s.replace("#", "%23");
+    }
+
+    function svgIconUri(kind, strokeColor, accentOverride) {
+        var hex = colorToEncodedHex(strokeColor, "#c0caf5");
+        var acc = colorToEncodedHex(accentOverride || root.accentColor, "#7aa2f7");
+        var body = "";
         switch (kind) {
         case "decoupage":
             body = "<rect x='3.5' y='3.5' width='8' height='7' rx='1.5'/>"
@@ -202,12 +276,30 @@ Ui.Panel {
         }
         return "data:image/svg+xml;utf8,"
             + "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' "
-            + "fill='none' stroke='" + hex + "' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'>"
+            + "fill='none' stroke='" + hex + "' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'>"
             + body + "</svg>";
     }
 
-    Process {
-        id: captureProc
+    onOpenedChanged: {
+        if (!opened && centredOnBar && bar && typeof bar.setCenterHoverRevealSuppressed === "function") {
+            bar.setCenterHoverRevealSuppressed(false);
+        } else if (opened) {
+            cursorActive = false;
+            cursorIndex = 0;
+            nowSec = Date.now() / 1000;
+            panelFlick.contentY = 0;
+            recentFileView.reload();
+            Qt.callLater(function() { keyCatcher.forceActiveFocus(); });
+        }
+    }
+
+    IpcHandler {
+        target: root.ipcTarget
+        function open(): void { root.openPanel(); }
+        function close(): void { root.close(); }
+        function show(): void { root.openPanel(); }
+        function hide(): void { root.close(); }
+        function toggle(): void { root.togglePanel(); }
     }
 
     FileView {
@@ -222,360 +314,438 @@ Ui.Panel {
     }
 
     Component.onCompleted: parseRecentJson()
-    onOpenedChanged: {
-        if (opened) {
-            recentFileView.reload();
+
+    Timer {
+        interval: 30000
+        repeat: true
+        running: root.opened
+        onTriggered: root.nowSec = Date.now() / 1000
+    }
+
+    BarIconButton {
+        id: button
+        anchors.fill: parent
+        bar: root.bar
+        tooltipText: "Omarchy Image Decoupage"
+        iconComponent: Component { Item {} }
+
+        Image {
+            x: Math.round((button.width - width) / 2)
+            y: Math.round((button.height - height) / 2)
+            width: root.barIconSize
+            height: root.barIconSize
+            sourceSize.width: Math.round(root.barIconSize * 2)
+            sourceSize.height: Math.round(root.barIconSize * 2)
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            mipmap: true
+            source: root.svgIconUri(
+                "decoupage",
+                (button.hovered || root.opened) ? root.accentColor : root.barForeground,
+                (button.hovered || root.opened) ? root.barForeground : root.accentColor
+            )
+        }
+
+        onPressed: function(buttonCode) {
+            if (buttonCode === Qt.MiddleButton) {
+                root.launchCapture(["default"]);
+            } else if (buttonCode === Qt.RightButton) {
+                root.launchCapture(["settings"]);
+            } else {
+                root.togglePanel();
+            }
         }
     }
 
-    Rectangle {
-        implicitWidth: 360
-        implicitHeight: Math.min(560, Math.max(260, contentCol.implicitHeight + 28))
-        width: implicitWidth
-        height: implicitHeight
-        radius: root.cardRadius + 2
-        color: root.bgColor
-        border.width: 1
-        border.color: root.borderColor
+    KeyboardPanel {
+        id: panel
+        anchorItem: button
+        owner: root
+        bar: root.bar
+        open: root.opened
+        centerOnBar: root.centredOnBar
+        focusTarget: keyCatcher
+        contentWidth: panel.fittedContentWidth(Style.space(360))
+        contentHeight: panel.fittedContentHeight(contentCol.implicitHeight, Style.space(560))
 
-        Flickable {
-            id: scrollView
+        PanelKeyCatcher {
+            id: keyCatcher
             anchors.fill: parent
-            anchors.margins: 14
-            contentWidth: width
-            contentHeight: contentCol.implicitHeight
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
+            onMoveRequested: function(dx, dy) {
+                if (!root.cursorActive) {
+                    root.cursorActive = true;
+                    return;
+                }
+                root.moveCursor(dx, dy);
+            }
+            onActivateRequested: {
+                if (root.cursorActive) {
+                    root.activateIndex(root.cursorIndex);
+                }
+            }
+            onCloseRequested: root.close()
+            onTabRequested: function(direction) { root.switchPanel(direction); }
 
-            ColumnLayout {
-                id: contentCol
-                width: scrollView.width
-                spacing: 10
+            Flickable {
+                id: panelFlick
+                anchors.fill: parent
+                contentWidth: width
+                contentHeight: contentCol.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.VerticalFlick
+                interactive: contentHeight > height
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                // Header
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
+                Column {
+                    id: contentCol
+                    x: Style.space(2)
+                    width: panelFlick.width - Style.space(4)
+                    spacing: Style.space(10)
 
-                    Rectangle {
-                        Layout.preferredWidth: 28
-                        Layout.preferredHeight: 28
-                        radius: 7
-                        color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.16)
-                        border.width: 1
-                        border.color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.35)
+                    // Hero header
+                    RowLayout {
+                        width: parent.width
+                        spacing: Style.space(10)
 
-                        Image {
-                            anchors.centerIn: parent
-                            width: 17
-                            height: 17
-                            sourceSize.width: 17
-                            sourceSize.height: 17
-                            source: root.svgIconUri("decoupage", root.fgColor)
-                        }
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 1
-
-                        Text {
-                            text: "Omarchy Image Decoupage"
-                            color: root.fgColor
-                            font.pixelSize: 13
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-
-                        Text {
-                            text: "Slice · Snap · Markup · AI Fill"
-                            color: root.mutedColor
-                            font.pixelSize: 10
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-                    }
-
-                    Rectangle {
-                        id: settingsBtn
-                        Layout.preferredHeight: 26
-                        Layout.preferredWidth: settingsRow.implicitWidth + 14
-                        radius: 6
-                        color: settingsMouse.containsMouse
-                            ? root.cardHoverColor
-                            : Qt.rgba(root.fgColor.r, root.fgColor.g, root.fgColor.b, 0.06)
-                        border.width: 1
-                        border.color: settingsMouse.containsMouse
-                            ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.45)
-                            : Qt.rgba(root.fgColor.r, root.fgColor.g, root.fgColor.b, 0.12)
-
-                        RowLayout {
-                            id: settingsRow
-                            anchors.centerIn: parent
-                            spacing: 4
+                        BorderSurface {
+                            Layout.preferredWidth: Style.space(32)
+                            Layout.preferredHeight: Style.space(32)
+                            color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.14)
+                            borderSpec: Border.controlSpec("normal", root.foreground, root.accentColor)
+                            radius: Style.cornerRadius
 
                             Image {
-                                Layout.preferredWidth: 13
-                                Layout.preferredHeight: 13
-                                sourceSize.width: 13
-                                sourceSize.height: 13
-                                source: root.svgIconUri("settings", settingsMouse.containsMouse ? root.accentColor : root.fgColor)
+                                anchors.centerIn: parent
+                                width: Style.space(18)
+                                height: Style.space(18)
+                                sourceSize.width: Math.round(Style.space(36))
+                                sourceSize.height: Math.round(Style.space(36))
+                                mipmap: true
+                                source: root.svgIconUri("decoupage", root.foreground, root.accentColor)
+                            }
+                        }
+
+                        Column {
+                            Layout.fillWidth: true
+                            spacing: Style.space(1)
+
+                            Text {
+                                textFormat: Text.PlainText
+                                text: "Image Decoupage"
+                                color: root.foreground
+                                font.family: root.fontFamily
+                                font.pixelSize: Style.font.subtitle
+                                font.bold: true
+                                width: parent.width
+                                elide: Text.ElideRight
                             }
 
                             Text {
-                                text: "Settings"
-                                color: settingsMouse.containsMouse ? root.accentColor : root.fgColor
-                                font.pixelSize: 11
-                                font.weight: Font.Medium
+                                textFormat: Text.PlainText
+                                text: "SLICE · SNAP · MARKUP · AI FILL"
+                                color: root.dim
+                                font.family: root.fontFamily
+                                font.pixelSize: Style.font.caption
+                                font.bold: true
+                                font.letterSpacing: 1.0
+                                width: parent.width
+                                elide: Text.ElideRight
                             }
                         }
 
-                        MouseArea {
-                            id: settingsMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.launchCapture(["settings"])
-                        }
-                    }
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: Qt.rgba(root.fgColor.r, root.fgColor.g, root.fgColor.b, 0.10)
-                }
-
-                Text {
-                    text: "CAPTURE & OPEN"
-                    color: root.mutedColor
-                    font.pixelSize: 10
-                    font.weight: Font.Bold
-                    font.letterSpacing: 0.7
-                }
-
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: 2
-                    columnSpacing: 6
-                    rowSpacing: 6
-
-                    Repeater {
-                        model: [
-                            { mode: "region",     label: "Region",           sub: "Slurp area",    icon: "region" },
-                            { mode: "window",     label: "Window",           sub: "Pick window",   icon: "window" },
-                            { mode: "fullscreen", label: "Fullscreen",       sub: "Active screen", icon: "fullscreen" },
-                            { mode: "scroll",     label: "Scroll (Long Page)", sub: "Tall capture", icon: "scroll" },
-                            { mode: "clipboard",  label: "From Clipboard",   sub: "Paste PNG",     icon: "clipboard" },
-                            { mode: "open",       label: "Open Image...",    sub: "PNG / session", icon: "open" }
-                        ]
-
-                        delegate: Rectangle {
-                            id: actionCard
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 46
-                            radius: root.cardRadius
-                            color: actionMouse.containsMouse ? root.cardHoverColor : root.surfaceColor
-                            border.width: 1
-                            border.color: actionMouse.containsMouse
-                                ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.55)
-                                : Qt.rgba(root.fgColor.r, root.fgColor.g, root.fgColor.b, 0.10)
-
-                            Behavior on color {
-                                ColorAnimation { duration: 100 }
-                            }
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 10
-                                anchors.rightMargin: 8
-                                spacing: 8
-
-                                Image {
-                                    Layout.preferredWidth: 16
-                                    Layout.preferredHeight: 16
-                                    sourceSize.width: 16
-                                    sourceSize.height: 16
-                                    source: root.svgIconUri(
-                                        actionCard.modelData.icon,
-                                        actionMouse.containsMouse ? root.accentColor : root.fgColor
-                                    )
-                                }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-
-                                    Text {
-                                        text: actionCard.modelData.label
-                                        color: root.fgColor
-                                        font.pixelSize: 12
-                                        font.weight: Font.Medium
-                                        elide: Text.ElideRight
-                                        Layout.fillWidth: true
-                                    }
-
-                                    Text {
-                                        text: actionCard.modelData.sub
-                                        color: root.mutedColor
-                                        font.pixelSize: 10
-                                        elide: Text.ElideRight
-                                        Layout.fillWidth: true
-                                    }
-                                }
-                            }
+                        CursorSurface {
+                            id: settingsBtn
+                            readonly property int itemIndex: root.captureActions.length + root.recentSessions.length
+                            hasCursor: root.cursorActive && root.cursorIndex === itemIndex
+                            foreground: root.foreground
+                            Layout.preferredHeight: Style.space(28)
+                            Layout.preferredWidth: settingsRow.implicitWidth + Style.space(16)
 
                             MouseArea {
-                                id: actionMouse
+                                id: settingsMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchCapture([actionCard.modelData.mode])
-                            }
-                        }
-                    }
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: Qt.rgba(root.fgColor.r, root.fgColor.g, root.fgColor.b, 0.10)
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-
-                    Text {
-                        text: "RECENT SESSIONS"
-                        color: root.mutedColor
-                        font.pixelSize: 10
-                        font.weight: Font.Bold
-                        font.letterSpacing: 0.7
-                        Layout.fillWidth: true
-                    }
-
-                    Text {
-                        visible: root.recentSessions.length > 0
-                        text: root.recentSessions.length + " saved"
-                        color: root.mutedColor
-                        font.pixelSize: 10
-                    }
-                }
-
-                Rectangle {
-                    visible: root.recentSessions.length === 0
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 44
-                    radius: root.cardRadius
-                    color: Qt.rgba(root.fgColor.r, root.fgColor.g, root.fgColor.b, 0.03)
-                    border.width: 1
-                    border.color: Qt.rgba(root.fgColor.r, root.fgColor.g, root.fgColor.b, 0.08)
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "No recent .decoupage sessions yet"
-                        color: root.mutedColor
-                        font.pixelSize: 11
-                    }
-                }
-
-                Repeater {
-                    model: root.recentSessions
-
-                    delegate: Rectangle {
-                        id: recentCard
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 48
-                        radius: root.cardRadius
-                        color: recentMouse.containsMouse ? root.cardHoverColor : root.surfaceColor
-                        border.width: 1
-                        border.color: recentMouse.containsMouse
-                            ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.55)
-                            : Qt.rgba(root.fgColor.r, root.fgColor.g, root.fgColor.b, 0.10)
-
-                        Behavior on color {
-                            ColorAnimation { duration: 100 }
-                        }
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: 6
-                            spacing: 8
-
-                            Rectangle {
-                                Layout.preferredWidth: 36
-                                Layout.preferredHeight: 36
-                                radius: 5
-                                clip: true
-                                color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.9)
-                                border.width: 1
-                                border.color: Qt.rgba(root.fgColor.r, root.fgColor.g, root.fgColor.b, 0.12)
-
-                                Image {
-                                    id: thumbImg
-                                    anchors.fill: parent
-                                    fillMode: Image.PreserveAspectCrop
-                                    asynchronous: true
-                                    source: recentCard.modelData.thumbPath.length > 0 ? ("file://" + recentCard.modelData.thumbPath) : ""
-                                    visible: status === Image.Ready
+                                onEntered: {
+                                    root.cursorActive = true;
+                                    root.cursorIndex = settingsBtn.itemIndex;
                                 }
-
-                                Image {
-                                    anchors.centerIn: parent
-                                    width: 16
-                                    height: 16
-                                    sourceSize.width: 16
-                                    sourceSize.height: 16
-                                    visible: !thumbImg.visible
-                                    source: root.svgIconUri("decoupage", root.mutedColor)
-                                }
+                                onClicked: root.launchCapture(["settings"])
                             }
 
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
+                            RowLayout {
+                                id: settingsRow
+                                anchors.centerIn: parent
+                                spacing: Style.space(5)
+
+                                Image {
+                                    Layout.preferredWidth: Style.space(14)
+                                    Layout.preferredHeight: Style.space(14)
+                                    sourceSize.width: Math.round(Style.space(28))
+                                    sourceSize.height: Math.round(Style.space(28))
+                                    mipmap: true
+                                    source: root.svgIconUri(
+                                        "settings",
+                                        (settingsBtn.hasCursor || settingsMouse.containsMouse) ? root.accentColor : root.foreground
+                                    )
+                                }
 
                                 Text {
-                                    text: recentCard.modelData.title
-                                    color: root.fgColor
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                    elide: Text.ElideRight
-                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    text: "Settings"
+                                    color: root.foreground
+                                    font.family: root.fontFamily
+                                    font.pixelSize: Style.font.caption
+                                    font.bold: true
+                                }
+                            }
+                        }
+                    }
+
+                    PanelSeparator { foreground: root.foreground }
+
+                    Text {
+                        textFormat: Text.PlainText
+                        text: "CAPTURE & OPEN"
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.caption
+                        font.bold: true
+                        font.letterSpacing: 1.1
+                    }
+
+                    GridLayout {
+                        width: parent.width
+                        columns: 2
+                        columnSpacing: Style.space(6)
+                        rowSpacing: Style.space(6)
+
+                        Repeater {
+                            model: root.captureActions
+
+                            delegate: CursorSurface {
+                                id: actionCard
+                                required property var modelData
+                                required property int index
+
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Style.space(48)
+                                hasCursor: root.cursorActive && root.cursorIndex === index
+                                foreground: root.foreground
+
+                                MouseArea {
+                                    id: actionMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: {
+                                        root.cursorActive = true;
+                                        root.cursorIndex = actionCard.index;
+                                    }
+                                    onClicked: root.launchCapture([actionCard.modelData.mode])
                                 }
 
                                 RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Style.space(10)
+                                    anchors.rightMargin: Style.space(8)
+                                    spacing: Style.space(8)
 
-                                    Text {
-                                        text: recentCard.modelData.chunkCount + " chunks · " + recentCard.modelData.revisionCount + " rev"
-                                        color: root.mutedColor
-                                        font.pixelSize: 10
-                                        elide: Text.ElideRight
-                                        Layout.fillWidth: true
+                                    Image {
+                                        Layout.preferredWidth: Style.space(16)
+                                        Layout.preferredHeight: Style.space(16)
+                                        sourceSize.width: Math.round(Style.space(32))
+                                        sourceSize.height: Math.round(Style.space(32))
+                                        mipmap: true
+                                        source: root.svgIconUri(
+                                            actionCard.modelData.icon,
+                                            (actionCard.hasCursor || actionMouse.containsMouse) ? root.accentColor : root.foreground
+                                        )
                                     }
 
-                                    Text {
-                                        readonly property string rel: root.formatRelativeTime(recentCard.modelData.updatedAt)
-                                        visible: rel.length > 0
-                                        text: rel
-                                        color: root.accentColor
-                                        font.pixelSize: 10
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: Style.space(1)
+
+                                        Text {
+                                            textFormat: Text.PlainText
+                                            Layout.fillWidth: true
+                                            text: actionCard.modelData.label
+                                            color: root.foreground
+                                            font.family: root.fontFamily
+                                            font.pixelSize: Style.font.body
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Text {
+                                            textFormat: Text.PlainText
+                                            Layout.fillWidth: true
+                                            text: actionCard.modelData.sub
+                                            color: root.dim
+                                            font.family: root.fontFamily
+                                            font.pixelSize: Style.font.caption
+                                            elide: Text.ElideRight
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        MouseArea {
-                            id: recentMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.launchCapture(["session", recentCard.modelData.sessionDir])
+                    PanelSeparator { foreground: root.foreground }
+
+                    RowLayout {
+                        width: parent.width
+
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            text: "RECENT SESSIONS"
+                            color: root.dim
+                            font.family: root.fontFamily
+                            font.pixelSize: Style.font.caption
+                            font.bold: true
+                            font.letterSpacing: 1.1
+                        }
+
+                        Text {
+                            textFormat: Text.PlainText
+                            visible: root.recentSessions.length > 0
+                            text: root.recentSessions.length + " saved"
+                            color: root.dim
+                            font.family: root.fontFamily
+                            font.pixelSize: Style.font.caption
+                        }
+                    }
+
+                    BorderSurface {
+                        visible: root.recentSessions.length === 0
+                        width: parent.width
+                        implicitHeight: Style.space(42)
+                        color: root.surfaceColor
+                        borderSpec: Border.controlSpec("normal", root.foreground, root.accentColor)
+                        radius: Style.cornerRadius
+
+                        Text {
+                            textFormat: Text.PlainText
+                            anchors.centerIn: parent
+                            text: "No recent .decoupage sessions yet"
+                            color: root.dim
+                            font.family: root.fontFamily
+                            font.pixelSize: Style.font.caption
+                        }
+                    }
+
+                    Column {
+                        visible: root.recentSessions.length > 0
+                        width: parent.width
+                        spacing: Style.space(4)
+
+                        Repeater {
+                            model: root.recentSessions
+
+                            delegate: CursorSurface {
+                                id: recentCard
+                                required property var modelData
+                                required property int index
+                                readonly property int itemIndex: root.captureActions.length + index
+
+                                width: parent ? parent.width : implicitWidth
+                                implicitHeight: Style.space(48)
+                                hasCursor: root.cursorActive && root.cursorIndex === itemIndex
+                                foreground: root.foreground
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: {
+                                        root.cursorActive = true;
+                                        root.cursorIndex = recentCard.itemIndex;
+                                    }
+                                    onClicked: root.launchCapture(["session", recentCard.modelData.sessionDir])
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: Style.space(6)
+                                    spacing: Style.space(8)
+
+                                    Rectangle {
+                                        Layout.preferredWidth: Style.space(34)
+                                        Layout.preferredHeight: Style.space(34)
+                                        radius: Math.max(4, Style.cornerRadius - 2)
+                                        clip: true
+                                        color: root.surfaceColor
+                                        border.width: 1
+                                        border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.14)
+
+                                        Image {
+                                            id: thumbImg
+                                            anchors.fill: parent
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                            source: recentCard.modelData.thumbPath.length > 0
+                                                ? ("file://" + recentCard.modelData.thumbPath)
+                                                : ""
+                                            visible: status === Image.Ready
+                                        }
+
+                                        Image {
+                                            anchors.centerIn: parent
+                                            width: Style.space(16)
+                                            height: Style.space(16)
+                                            sourceSize.width: Math.round(Style.space(16))
+                                            sourceSize.height: Math.round(Style.space(16))
+                                            visible: !thumbImg.visible
+                                            source: root.svgIconUri("decoupage", root.dim, root.accentColor)
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: Style.space(1)
+
+                                        Text {
+                                            textFormat: Text.PlainText
+                                            Layout.fillWidth: true
+                                            text: recentCard.modelData.title
+                                            color: root.foreground
+                                            font.family: root.fontFamily
+                                            font.pixelSize: Style.font.body
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: Style.space(6)
+
+                                            Text {
+                                                textFormat: Text.PlainText
+                                                Layout.fillWidth: true
+                                                text: recentCard.modelData.chunkCount + " chunks · " + recentCard.modelData.revisionCount + " rev"
+                                                color: root.dim
+                                                font.family: root.fontFamily
+                                                font.pixelSize: Style.font.caption
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Text {
+                                                textFormat: Text.PlainText
+                                                readonly property string rel: root.formatRelativeTime(recentCard.modelData.updatedAt, root.nowSec)
+                                                visible: rel.length > 0
+                                                text: rel
+                                                color: root.accentColor
+                                                font.family: root.fontFamily
+                                                font.pixelSize: Style.font.caption
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

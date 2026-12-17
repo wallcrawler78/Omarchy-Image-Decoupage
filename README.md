@@ -13,8 +13,7 @@ A fast, tactile Omarchy Linux screenshot slicer, magnetic puzzle-piece layout ed
 ## Features
 
 - **Omarchy Shell Plugin (`plugin/`):**
-  - **Bar Widget (`BarWidget.qml`):** Theme-tinted vector icon in your Omarchy bar. Left-click opens the quick-capture & recent sessions popover; middle-click immediately launches your configured default capture mode.
-  - **Quick-Capture Panel (`Panel.qml`):** One-click triggers for **Region**, **Window**, **Fullscreen**, **Scroll (Long Page)**, **From Clipboard**, **Open Image...**, **Settings**, and up to 5 live-reloaded **Recent Sessions** (`.decoupage` thumbnails, chunk/revision counts, and relative timestamps).
+  - **Bar Widget & Quick-Capture Panel (`Panel.qml`):** Theme-tinted vector icon in your Omarchy bar (horizontal or vertical). Left-click opens the keyboard-navigable quick-capture & recent sessions popout (`Region`, `Window`, `Fullscreen`, `Scroll (Long Page)`, `From Clipboard`, `Open Image...`, `Settings`, and up to 5 live-reloaded recent `.decoupage` sessions); middle-click immediately launches your configured default capture mode; right-click opens Settings.
 - **Two-Phase Orthogonal Slicing:**
   - **Slice Planning:** Drop horizontal (`H`) and vertical (`V`) cuts at the cursor with instant toggle between **Cull / Pass-Through** and **Stop-at-Path** (T-junction) modes (`T`), erase individual segments or full lines (`X`), or propose cuts with **AI Auto-Slice** (`Ctrl+Shift+A`).
   - **Chunk Mode (`Return`):** Extracts lossless pixel-exact chunks. Re-split any individual chunk (`H`/`V`), **Weld** flush rectangular chunks back together (`W`), or `Ctrl+Z` straight back into Slice Planning.

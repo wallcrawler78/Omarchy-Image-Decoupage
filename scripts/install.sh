@@ -149,7 +149,6 @@ else
     rm -rf "$TARGET_PLUGIN_DIR"
     mkdir -p "$TARGET_PLUGIN_DIR/icons"
     install -Dm644 "$PLUGIN_SRC/manifest.json" "$TARGET_PLUGIN_DIR/manifest.json"
-    install -Dm644 "$PLUGIN_SRC/BarWidget.qml" "$TARGET_PLUGIN_DIR/BarWidget.qml"
     install -Dm644 "$PLUGIN_SRC/Panel.qml" "$TARGET_PLUGIN_DIR/Panel.qml"
     install -Dm644 "$PLUGIN_SRC/icons/decoupage.svg" "$TARGET_PLUGIN_DIR/icons/decoupage.svg"
 

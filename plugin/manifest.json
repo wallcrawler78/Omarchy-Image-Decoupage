@@ -8,21 +8,30 @@
   "homepage": "https://github.com/wallcrawler78/Omarchy-Image-Decoupage",
   "license": "MIT",
   "kinds": [
-    "bar-widget",
-    "panel"
+    "bar-widget"
   ],
   "entryPoints": {
-    "barWidget": "BarWidget.qml",
-    "panel": "Panel.qml"
+    "barWidget": "Panel.qml"
   },
   "barWidget": {
-    "defaultPlacement": "right",
-    "tooltip": "Omarchy Image Decoupage",
-    "icon": "icons/decoupage.svg"
-  },
-  "panel": {
-    "title": "Omarchy Image Decoupage",
-    "width": 360,
-    "maxHeight": 560
+    "displayName": "Image Decoupage",
+    "description": "Quick screenshot capture, full-page scroll capture, and recent .decoupage sessions.",
+    "category": "Utility",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "iconSize": 18
+    },
+    "schema": [
+      {
+        "key": "iconSize",
+        "type": "integer",
+        "label": "Icon size",
+        "min": 10,
+        "max": 24,
+        "step": 1,
+        "defaultValue": 18
+      }
+    ]
   }
 }
