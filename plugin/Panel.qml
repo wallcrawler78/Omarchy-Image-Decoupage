@@ -4,12 +4,17 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons as Commons
+import qs.Ui as Ui
 
-Item {
+Ui.Panel {
     id: root
 
-    property var pluginApi: null
-    property var api: null
+    moduleName: "io.github.wallcrawler78.omarchy-image-decoupage"
+    manageIpc: false
+
+    property var anchorItem: null
+    property var hostWidget: null
+    readonly property var barIdentity: hostWidget || root
 
     readonly property color bgColor: Commons.Color.popups && Commons.Color.popups.background
         ? Commons.Color.popups.background
@@ -30,32 +35,36 @@ Item {
 
     property var recentSessions: []
 
-    implicitWidth: 360
-    implicitHeight: Math.min(560, Math.max(260, contentCol.implicitHeight + 28))
+    function open() {
+        recentFileView.reload();
+        if (root.controller && typeof root.controller.show === "function") {
+            root.controller.show();
+        }
+    }
 
-    function resolvedApi() {
-        if (typeof PluginBarApi !== "undefined" && PluginBarApi) {
-            return PluginBarApi;
+    function close() {
+        if (root.controller && typeof root.controller.hide === "function") {
+            root.controller.hide();
         }
-        if (root.pluginApi) {
-            return root.pluginApi;
+    }
+
+    function toggle() {
+        if (root.opened) {
+            root.close();
+        } else {
+            root.open();
         }
-        if (root.api) {
-            return root.api;
+    }
+
+    function switchPanel(direction) {
+        if (root.bar && typeof root.bar.switchPanelFrom === "function") {
+            return root.bar.switchPanelFrom(root.barIdentity, direction);
         }
-        return null;
+        return false;
     }
 
     function closePanel() {
-        const hostApi = resolvedApi();
-        if (!hostApi) {
-            return;
-        }
-        if (typeof hostApi.closePanel === "function") {
-            hostApi.closePanel();
-        } else if (typeof hostApi.togglePanel === "function" && hostApi.panelOpen === true) {
-            hostApi.togglePanel();
-        }
+        root.close();
     }
 
     function recentFilePath() {
@@ -213,14 +222,17 @@ Item {
     }
 
     Component.onCompleted: parseRecentJson()
-    onVisibleChanged: {
-        if (visible) {
+    onOpenedChanged: {
+        if (opened) {
             recentFileView.reload();
         }
     }
 
     Rectangle {
-        anchors.fill: parent
+        implicitWidth: 360
+        implicitHeight: Math.min(560, Math.max(260, contentCol.implicitHeight + 28))
+        width: implicitWidth
+        height: implicitHeight
         radius: root.cardRadius + 2
         color: root.bgColor
         border.width: 1

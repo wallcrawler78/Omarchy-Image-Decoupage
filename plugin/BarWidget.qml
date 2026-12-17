@@ -1,41 +1,59 @@
 import QtQuick
-import QtQuick.Controls
 import Quickshell.Io
 import qs.Commons as Commons
+import qs.Ui as Ui
 
-Item {
+Ui.BarWidget {
     id: root
 
-    property var pluginApi: null
-    property var api: null
-    readonly property string tooltipText: "Omarchy Image Decoupage"
+    moduleName: "io.github.wallcrawler78.omarchy-image-decoupage"
 
-    implicitWidth: button.implicitWidth
-    implicitHeight: button.implicitHeight
+    readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
 
-    function resolvedApi() {
-        if (typeof PluginBarApi !== "undefined" && PluginBarApi) {
-            return PluginBarApi;
+    function open() {
+        if (panelLoader.item && typeof panelLoader.item.open === "function") {
+            panelLoader.item.open();
         }
-        if (root.pluginApi) {
-            return root.pluginApi;
-        }
-        if (root.api) {
-            return root.api;
-        }
-        return null;
     }
 
-    function isPanelOpen() {
-        const hostApi = resolvedApi();
-        return !!(hostApi && hostApi.panelOpen === true);
+    function close() {
+        if (panelLoader.item && typeof panelLoader.item.close === "function") {
+            panelLoader.item.close();
+        }
+    }
+
+    function toggle() {
+        if (panelLoader.item && typeof panelLoader.item.toggle === "function") {
+            panelLoader.item.toggle();
+        } else {
+            launchCapture("default");
+        }
+    }
+
+    function injectPanel() {
+        var target = panelLoader.item;
+        if (!target) {
+            return;
+        }
+        if ("bar" in target) {
+            target.bar = root.bar;
+        }
+        if ("settings" in target) {
+            target.settings = root.settings;
+        }
+        if ("anchorItem" in target) {
+            target.anchorItem = button;
+        }
+        if ("hostWidget" in target) {
+            target.hostWidget = root;
+        }
     }
 
     function colorHex(colorValue, fallbackHex) {
         if (!colorValue) {
             return fallbackHex;
         }
-        const s = colorValue.toString();
+        var s = colorValue.toString();
         return s.length > 0 ? s : fallbackHex;
     }
 
@@ -44,8 +62,8 @@ Item {
     }
 
     function decoupageSvgDataUri(strokeColor, accentColor) {
-        const mainHex = encodedColor(strokeColor, "%23c0caf5");
-        const accHex = encodedColor(accentColor, "%237aa2f7");
+        var mainHex = encodedColor(strokeColor, "%23c0caf5");
+        var accHex = encodedColor(accentColor, "%237aa2f7");
         return "data:image/svg+xml;utf8,"
             + "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' "
             + "fill='none' stroke='" + mainHex + "' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'>"
@@ -57,31 +75,8 @@ Item {
             + "</svg>";
     }
 
-    function togglePanel() {
-        const hostApi = resolvedApi();
-        if (hostApi) {
-            if (typeof hostApi.togglePanel === "function") {
-                hostApi.togglePanel();
-                return;
-            }
-            if (typeof hostApi.openPanel === "function" && typeof hostApi.closePanel === "function") {
-                if (isPanelOpen()) {
-                    hostApi.closePanel();
-                } else {
-                    hostApi.openPanel();
-                }
-                return;
-            }
-            if (typeof hostApi.toggle === "function") {
-                hostApi.toggle();
-                return;
-            }
-        }
-        launchCapture("default");
-    }
-
     function launchCapture(mode) {
-        const arg = mode && mode.length > 0 ? mode : "default";
+        var arg = mode && mode.length > 0 ? mode : "default";
         captureProc.command = [
             "/bin/sh",
             "-c",
@@ -92,85 +87,71 @@ Item {
         captureProc.startDetached();
     }
 
+    onBarChanged: injectPanel()
+    onSettingsChanged: injectPanel()
+
+    implicitWidth: button.implicitWidth
+    implicitHeight: button.implicitHeight
+
     Process {
         id: captureProc
     }
 
-    readonly property color baseForeground: {
-        const hostApi = resolvedApi();
-        if (hostApi && hostApi.iconColor) {
-            return hostApi.iconColor;
+    Loader {
+        id: panelLoader
+        active: true
+        source: Qt.resolvedUrl("Panel.qml")
+        visible: false
+        onLoaded: {
+            root.injectPanel();
+            Qt.callLater(root.injectPanel);
         }
-        if (hostApi && hostApi.foreground) {
-            return hostApi.foreground;
+    }
+
+    readonly property color baseForeground: {
+        if (root.bar && root.bar.foreground) {
+            return root.bar.foreground;
         }
         return Commons.Color.foreground ? Commons.Color.foreground : "#c0caf5";
     }
 
     readonly property color baseAccent: {
-        const hostApi = resolvedApi();
-        if (hostApi && hostApi.accent) {
-            return hostApi.accent;
+        if (root.bar && root.bar.accent) {
+            return root.bar.accent;
         }
         return Commons.Color.accent ? Commons.Color.accent : "#7aa2f7";
     }
 
-    readonly property color activeIconTint: (mouseArea.containsMouse || isPanelOpen()) ? baseAccent : baseForeground
-
-    Rectangle {
+    Ui.WidgetButton {
         id: button
+        anchors.fill: parent
+        bar: root.bar
         implicitWidth: 28
         implicitHeight: 26
-        radius: Commons.Style.cornerRadius !== undefined ? Math.min(Commons.Style.cornerRadius, 6) : 6
-        color: {
-            if (mouseArea.pressed) {
-                return Qt.rgba(root.baseAccent.r, root.baseAccent.g, root.baseAccent.b, 0.24);
-            }
-            if (mouseArea.containsMouse || root.isPanelOpen()) {
-                return Qt.rgba(root.baseAccent.r, root.baseAccent.g, root.baseAccent.b, 0.14);
-            }
-            return "transparent";
-        }
-        border.width: root.isPanelOpen() ? 1 : 0
-        border.color: Qt.rgba(root.baseAccent.r, root.baseAccent.g, root.baseAccent.b, 0.45)
+        tooltipText: "Omarchy Image Decoupage"
 
-        Behavior on color {
-            ColorAnimation { duration: 120 }
-        }
-
-        Image {
-            id: iconImg
-            anchors.centerIn: parent
-            width: 18
-            height: 18
-            sourceSize.width: 18
-            sourceSize.height: 18
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-            source: root.decoupageSvgDataUri(
-                root.activeIconTint,
-                (mouseArea.containsMouse || root.isPanelOpen()) ? root.baseForeground : root.baseAccent
-            )
-        }
-
-        MouseArea {
-            id: mouseArea
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
-            cursorShape: Qt.PointingHandCursor
-
-            onClicked: function(mouse) {
-                if (mouse.button === Qt.MiddleButton) {
-                    root.launchCapture("default");
-                } else {
-                    root.togglePanel();
-                }
+        onPressed: function(b) {
+            if (b === Qt.MiddleButton) {
+                root.launchCapture("default");
+            } else if (b === Qt.LeftButton) {
+                root.toggle();
             }
         }
+    }
 
-        ToolTip.visible: mouseArea.containsMouse
-        ToolTip.delay: 450
-        ToolTip.text: root.tooltipText
+    Image {
+        id: iconImg
+        anchors.centerIn: button
+        z: 2
+        width: 18
+        height: 18
+        sourceSize.width: 18
+        sourceSize.height: 18
+        fillMode: Image.PreserveAspectFit
+        smooth: true
+        source: root.decoupageSvgDataUri(
+            (button.hovered || root.opened) ? root.baseAccent : root.baseForeground,
+            (button.hovered || root.opened) ? root.baseForeground : root.baseAccent
+        )
     }
 }
