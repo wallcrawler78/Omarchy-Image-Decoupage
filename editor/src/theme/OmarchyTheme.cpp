@@ -566,6 +566,10 @@ QMenu::item:selected {
     background-color: %8;
     color: %7;
 }
+QScrollArea, QScrollArea > QWidget, QScrollArea > QWidget > QWidget, QAbstractScrollArea::corner {
+    background: transparent;
+    border: none;
+}
 QScrollBar:vertical, QScrollBar:horizontal {
     background: transparent;
     width: 8px;
