@@ -1,0 +1,373 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN_ID="io.github.wallcrawler78.omarchy-image-decoupage"
+
+usage() {
+    cat <<'EOF'
+Usage: omarchy-decoupage-capture <mode> [arg]
+
+Modes:
+  default              Read defaultCaptureMode from config.json (default: region)
+  region               Select a screen region (slurp + grim) and open in editor
+  window               Pick a window via hyprctl + slurp (or active window) and open
+  fullscreen           Capture the focused monitor (or full screen) and open
+  scroll               Run 'omarchy capture screenshot scroll save' and open result
+  clipboard            Open image from the system clipboard (--clipboard)
+  open                 Prompt with the editor file dialog (--open-dialog)
+  settings             Open the editor Settings dialog (--settings)
+  session <dir>        Open an existing .decoupage session directory
+  -h, --help           Show this help message
+EOF
+}
+
+die() {
+    printf 'omarchy-decoupage-capture: %s\n' "$*" >&2
+    exit 1
+}
+
+require_cmd() {
+    command -v "$1" >/dev/null 2>&1 || die "required command '$1' not found in PATH"
+}
+
+find_editor_bin() {
+    if [[ -n "${OMARCHY_DECOUPAGE_BIN:-}" ]]; then
+        if [[ -x "$OMARCHY_DECOUPAGE_BIN" ]]; then
+            printf '%s\n' "$OMARCHY_DECOUPAGE_BIN"
+            return 0
+        fi
+        die "OMARCHY_DECOUPAGE_BIN is not executable: $OMARCHY_DECOUPAGE_BIN"
+    fi
+    if command -v omarchy-decoupage >/dev/null 2>&1; then
+        command -v omarchy-decoupage
+        return 0
+    fi
+    if [[ -x "$HOME/.local/bin/omarchy-decoupage" ]]; then
+        printf '%s\n' "$HOME/.local/bin/omarchy-decoupage"
+        return 0
+    fi
+    if [[ -x "$SCRIPT_DIR/../editor/build/omarchy-decoupage" ]]; then
+        printf '%s\n' "$SCRIPT_DIR/../editor/build/omarchy-decoupage"
+        return 0
+    fi
+    die "could not locate 'omarchy-decoupage' binary (install via scripts/install.sh or set OMARCHY_DECOUPAGE_BIN)"
+}
+
+launch_editor() {
+    local editor_bin
+    editor_bin="$(find_editor_bin)"
+    if [[ "${OMARCHY_DECOUPAGE_FOREGROUND:-0}" == "1" ]]; then
+        exec "$editor_bin" "$@"
+    fi
+    nohup "$editor_bin" "$@" >/dev/null 2>&1 </dev/null &
+}
+
+schedule_temp_cleanup() {
+    local tmp_path="$1"
+    if [[ "${OMARCHY_DECOUPAGE_FOREGROUND:-0}" == "1" ]]; then
+        return 0
+    fi
+    (
+        sleep 30
+        rm -f "$tmp_path"
+    ) >/dev/null 2>&1 </dev/null &
+}
+
+read_config_field() {
+    local cfg_path="$1"
+    local field_name="$2"
+    [[ -f "$cfg_path" ]] || return 0
+
+    if command -v jq >/dev/null 2>&1; then
+        jq -r --arg key "$field_name" '.[$key] // empty' "$cfg_path" 2>/dev/null || true
+        return 0
+    fi
+
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$cfg_path" "$field_name" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    val = data.get(sys.argv[2], "")
+    if isinstance(val, str):
+        print(val)
+except Exception:
+    pass
+PY
+        return 0
+    fi
+
+    sed -nE "s/^[[:space:]]*\"${field_name}\"[[:space:]]*:[[:space:]]*\"([^\"]*)\".*/\1/p" "$cfg_path" | head -n1
+}
+
+capture_region() {
+    require_cmd slurp
+    require_cmd grim
+
+    local geom
+    if ! geom="$(slurp)"; then
+        exit 0
+    fi
+    [[ -n "$geom" ]] || exit 0
+
+    local tmp_png
+    tmp_png="$(mktemp "${TMPDIR:-/tmp}/omarchy-decoupage-capture-XXXXXX.png")"
+    if ! grim -g "$geom" "$tmp_png"; then
+        rm -f "$tmp_png"
+        die "grim failed to capture region '$geom'"
+    fi
+    launch_editor "$tmp_png"
+    schedule_temp_cleanup "$tmp_png"
+}
+
+capture_window() {
+    require_cmd grim
+
+    local geom=""
+    if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+        if command -v slurp >/dev/null 2>&1; then
+            local active_ws boxes
+            active_ws="$(hyprctl -j activeworkspace 2>/dev/null | jq -r '.id // empty' || true)"
+            if [[ -n "$active_ws" ]]; then
+                boxes="$(hyprctl -j clients 2>/dev/null | jq -r --argjson ws "$active_ws" '
+                    .[] | select(.mapped == true and .hidden == false and .workspace.id == $ws and .size[0] > 0 and .size[1] > 0)
+                    | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1]) \(.title // .class // "Window")"
+                ' || true)"
+            else
+                boxes="$(hyprctl -j clients 2>/dev/null | jq -r '
+                    .[] | select(.mapped == true and .hidden == false and .size[0] > 0 and .size[1] > 0)
+                    | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1]) \(.title // .class // "Window")"
+                ' || true)"
+            fi
+            if [[ -n "$boxes" ]]; then
+                if ! geom="$(printf '%s\n' "$boxes" | slurp -r)"; then
+                    exit 0
+                fi
+            fi
+        fi
+
+        if [[ -z "$geom" ]]; then
+            geom="$(hyprctl -j activewindow 2>/dev/null | jq -r '
+                if (.size[0] // 0) > 0 and (.size[1] // 0) > 0 then
+                    "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"
+                else
+                    empty
+                end
+            ' || true)"
+        fi
+    fi
+
+    if [[ -z "$geom" ]]; then
+        if command -v slurp >/dev/null 2>&1; then
+            if ! geom="$(slurp)"; then
+                exit 0
+            fi
+        else
+            die "could not determine window geometry (hyprctl/jq or slurp required)"
+        fi
+    fi
+    [[ -n "$geom" ]] || exit 0
+
+    local tmp_png
+    tmp_png="$(mktemp "${TMPDIR:-/tmp}/omarchy-decoupage-capture-XXXXXX.png")"
+    if ! grim -g "$geom" "$tmp_png"; then
+        rm -f "$tmp_png"
+        die "grim failed to capture window '$geom'"
+    fi
+    launch_editor "$tmp_png"
+    schedule_temp_cleanup "$tmp_png"
+}
+
+capture_fullscreen() {
+    require_cmd grim
+
+    local monitor=""
+    if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+        monitor="$(hyprctl -j monitors 2>/dev/null | jq -r '.[] | select(.focused == true) | .name' | head -n1 || true)"
+    fi
+
+    local tmp_png
+    tmp_png="$(mktemp "${TMPDIR:-/tmp}/omarchy-decoupage-capture-XXXXXX.png")"
+    if [[ -n "$monitor" ]]; then
+        if ! grim -o "$monitor" "$tmp_png"; then
+            rm -f "$tmp_png"
+            die "grim failed to capture monitor '$monitor'"
+        fi
+    else
+        if ! grim "$tmp_png"; then
+            rm -f "$tmp_png"
+            die "grim failed to capture screen"
+        fi
+    fi
+    launch_editor "$tmp_png"
+    schedule_temp_cleanup "$tmp_png"
+}
+
+find_newest_png_since() {
+    local dir="$1"
+    local marker="$2"
+    [[ -d "$dir" ]] || return 0
+    find "$dir" -maxdepth 1 -type f -iname '*.png' -newer "$marker" -printf '%T@ %p\n' 2>/dev/null \
+        | sort -nr \
+        | head -n1 \
+        | cut -d' ' -f2- || true
+}
+
+capture_scroll() {
+    require_cmd omarchy
+
+    local marker
+    marker="$(mktemp "${TMPDIR:-/tmp}/omarchy-decoupage-scroll-marker-XXXXXX")"
+
+    local screenshot_dir="${OMARCHY_SCREENSHOT_DIR:-$HOME/Pictures/Screenshots}"
+    local pictures_dir="${XDG_PICTURES_DIR:-$HOME/Pictures}"
+
+    local scroll_ok=1
+    if ! omarchy capture screenshot scroll save; then
+        scroll_ok=0
+    fi
+
+    local captured_png=""
+    captured_png="$(find_newest_png_since "$screenshot_dir" "$marker")"
+    if [[ -z "$captured_png" && "$pictures_dir/Screenshots" != "$screenshot_dir" ]]; then
+        captured_png="$(find_newest_png_since "$pictures_dir/Screenshots" "$marker")"
+    fi
+    if [[ -z "$captured_png" && "$pictures_dir" != "$screenshot_dir" ]]; then
+        captured_png="$(find_newest_png_since "$pictures_dir" "$marker")"
+    fi
+    rm -f "$marker"
+
+    if [[ -n "$captured_png" && -f "$captured_png" ]]; then
+        launch_editor "$captured_png"
+        return 0
+    fi
+
+    if command -v wl-paste >/dev/null 2>&1; then
+        if wl-paste --list-types 2>/dev/null | grep -qx 'image/png'; then
+            local tmp_png
+            tmp_png="$(mktemp "${TMPDIR:-/tmp}/omarchy-decoupage-scroll-XXXXXX.png")"
+            if wl-paste -t image/png > "$tmp_png" && [[ -s "$tmp_png" ]]; then
+                launch_editor "$tmp_png"
+                schedule_temp_cleanup "$tmp_png"
+                return 0
+            fi
+            rm -f "$tmp_png"
+        fi
+    fi
+
+    if [[ "$scroll_ok" -eq 0 ]]; then
+        exit 0
+    fi
+    die "scroll capture finished but no new PNG was found in '$screenshot_dir' or clipboard"
+}
+
+open_capture_menu() {
+    local menu_items choice
+    menu_items=$'Region\nWindow\nFullscreen\nScroll (Long Page)\nFrom Clipboard\nOpen Image...\nSettings'
+
+    if [[ "${OMARCHY_DECOUPAGE_NO_MENU:-0}" != "1" ]]; then
+        if command -v walker >/dev/null 2>&1; then
+            choice="$(printf '%s\n' "$menu_items" | walker --dmenu -p "Omarchy Image Decoupage" || true)"
+        elif command -v fuzzel >/dev/null 2>&1; then
+            choice="$(printf '%s\n' "$menu_items" | fuzzel --dmenu -p "Decoupage: " || true)"
+        elif command -v wofi >/dev/null 2>&1; then
+            choice="$(printf '%s\n' "$menu_items" | wofi --dmenu -p "Omarchy Image Decoupage" || true)"
+        elif command -v rofi >/dev/null 2>&1; then
+            choice="$(printf '%s\n' "$menu_items" | rofi -dmenu -p "Omarchy Image Decoupage" || true)"
+        else
+            launch_editor --open-dialog
+            return 0
+        fi
+    else
+        launch_editor --open-dialog
+        return 0
+    fi
+
+    [[ -n "$choice" ]] || exit 0
+    case "$choice" in
+        Region)              dispatch_mode region ;;
+        Window)              dispatch_mode window ;;
+        Fullscreen)          dispatch_mode fullscreen ;;
+        "Scroll (Long Page)") dispatch_mode scroll ;;
+        "From Clipboard")    dispatch_mode clipboard ;;
+        "Open Image...")     dispatch_mode open ;;
+        Settings)            dispatch_mode settings ;;
+        *)                   exit 0 ;;
+    esac
+}
+
+dispatch_default() {
+    local cfg_path="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-decoupage/config.json"
+    local raw_mode raw_action mode
+
+    raw_action="$(read_config_field "$cfg_path" "globalShortcutAction" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    if [[ "$raw_action" == "open_capture_menu" ]]; then
+        open_capture_menu
+        return 0
+    fi
+
+    raw_mode="$(read_config_field "$cfg_path" "defaultCaptureMode" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    case "$raw_mode" in
+        region|window|fullscreen|scroll|clipboard)
+            mode="$raw_mode"
+            ;;
+        *)
+            mode="region"
+            ;;
+    esac
+
+    dispatch_mode "$mode"
+}
+
+dispatch_mode() {
+    local mode="${1:-default}"
+    shift || true
+
+    case "$mode" in
+        -h|--help|help)
+            usage
+            ;;
+        default)
+            dispatch_default
+            ;;
+        region)
+            capture_region
+            ;;
+        window)
+            capture_window
+            ;;
+        fullscreen)
+            capture_fullscreen
+            ;;
+        scroll)
+            capture_scroll
+            ;;
+        clipboard)
+            launch_editor --clipboard
+            ;;
+        open)
+            launch_editor --open-dialog
+            ;;
+        settings)
+            launch_editor --settings
+            ;;
+        session)
+            local target="${1:-}"
+            [[ -n "$target" ]] || die "session mode requires a <.decoupage> directory path"
+            [[ -e "$target" ]] || die "session path does not exist: $target"
+            launch_editor "$target"
+            ;;
+        *)
+            usage >&2
+            die "unknown mode '$mode' (expected default|region|window|fullscreen|scroll|clipboard|open|settings|session)"
+            ;;
+    esac
+}
+
+if [[ $# -eq 0 ]]; then
+    dispatch_mode default
+else
+    dispatch_mode "$@"
+fi

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.wallcrawler78.omarchy-image-decoupage",
+  "name": "Omarchy Image Decoupage",
+  "version": "0.1.0",
+  "description": "Two-layer tactile screenshot slicer, magnetic puzzle-piece layout editor, and markup studio for Omarchy.",
+  "author": "wallcrawler78",
+  "homepage": "https://github.com/wallcrawler78/Omarchy-Image-Decoupage",
+  "license": "MIT",
+  "kinds": [
+    "bar-widget",
+    "panel"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml",
+    "panel": "Panel.qml"
+  },
+  "barWidget": {
+    "defaultPlacement": "right",
+    "tooltip": "Omarchy Image Decoupage",
+    "icon": "icons/decoupage.svg"
+  },
+  "panel": {
+    "title": "Omarchy Image Decoupage",
+    "width": 360,
+    "maxHeight": 560
+  }
+}
