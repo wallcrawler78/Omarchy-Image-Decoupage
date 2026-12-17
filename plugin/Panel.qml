@@ -213,6 +213,11 @@ Item {
     }
 
     Component.onCompleted: parseRecentJson()
+    onVisibleChanged: {
+        if (visible) {
+            recentFileView.reload();
+        }
+    }
 
     Rectangle {
         anchors.fill: parent

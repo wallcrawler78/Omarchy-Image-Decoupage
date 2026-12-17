@@ -114,6 +114,7 @@ private slots:
     void testSubprocessIsolationPermissionsAndTempDirCleanup();
     void testRefreshAsyncAndHttpLoopbackSecurity();
     void testGenerationTokensPreventStaleQueuedCallbacks();
+    void testOpenAiChatCompletionsUsesGpt4oAndTestProbeTimeout();
 };
 
 void TestAiProviders::testParseOmarchyAccountsAndModels()
@@ -174,6 +175,7 @@ void TestAiProviders::testParseOmarchyAccountsAndModels()
     const QMap<QString, QString> foundClis = {
         {QStringLiteral("claude"), QStringLiteral("/home/user/.local/state/omarchy/agent-accounts/bin/claude")},
         {QStringLiteral("codex"), QStringLiteral("/home/user/.local/state/omarchy/agent-accounts/bin/codex")},
+        {QStringLiteral("grok"), QStringLiteral("/home/user/.local/state/omarchy/agent-accounts/bin/grok")},
         {QStringLiteral("agy"), QStringLiteral("/usr/bin/agy")},
     };
 
@@ -208,6 +210,31 @@ void TestAiProviders::testParseOmarchyAccountsAndModels()
     const auto grok = findById(QStringLiteral("grok"));
     QVERIFY(grok.has_value());
     QVERIFY(!grok->available);
+    QVERIFY(!grok->supportsAutoSlice);
+    QVERIFY(!grok->supportsSvgFill);
+    QVERIFY(!grok->supportsRasterFill);
+
+    // Even when grok is signed in and on PATH, unimplemented CLI capability flags stay gated off.
+    const QByteArray signedInGrokJson = R"JSON([
+        {"provider":"grok","name":"Grok","accounts":[{"id":"main","active":true,"signedIn":true}]}
+    ])JSON";
+    const QMap<QString, QString> grokOnlyCli = {
+        {QStringLiteral("grok"), QStringLiteral("/home/user/.local/state/omarchy/agent-accounts/bin/grok")},
+    };
+    const QVector<AiProviderInfo> signedInGrokList =
+        ProviderRegistry::parseOmarchyAccountsJson(signedInGrokJson, grokOnlyCli);
+    QCOMPARE(signedInGrokList.size(), 1);
+    QVERIFY(signedInGrokList.first().available);
+    QVERIFY(!signedInGrokList.first().supportsAutoSlice);
+    QVERIFY(!signedInGrokList.first().supportsSvgFill);
+    QVERIFY(!signedInGrokList.first().supportsRasterFill);
+    {
+        ProviderRegistry grokReg;
+        grokReg.setProvidersForTest(signedInGrokList);
+        AppConfig emptyCfg;
+        QVERIFY(!grokReg.resolveAutoSlicer(emptyCfg).has_value());
+        QVERIFY(!grokReg.resolveChunkFill(emptyCfg).has_value());
+    }
 
     const auto agy = findById(QStringLiteral("agy"));
     QVERIFY(agy.has_value());
@@ -567,7 +594,7 @@ echo "Generated ./output.png"
                                   .arg(traceDir);
     QVERIFY(writeExecutableScript(binDir.filePath(QStringLiteral("agy")), agyScript));
 
-    // Mock `claude` script: asserts read-only `--tools "" --output-format text`, returns either SVG/JSON or malformed output.
+    // Mock `claude` script: asserts read-only `--tools Read --permission-mode dontAsk --strict-mcp-config --output-format text`, returns either SVG/JSON or malformed output.
     const QString claudeScript = QStringLiteral(R"SH(#!/bin/sh
 if [ "$1" = "--version" ]; then
   echo "2.1.348-mock"
@@ -708,7 +735,7 @@ echo '{"summary":"Mock Codex slice","segments":[{"orientation":"vertical","coord
         QVERIFY(!QFileInfo::exists(cancelledJobDir));
     }
 
-    // 3. Test `claude` AutoSlicer strictly read-only (`--tools ""`).
+    // 3. Test `claude` AutoSlicer strictly read-only (`--tools Read --permission-mode dontAsk --strict-mcp-config`) + `./context.png` prompt.
     AiProviderInfo claudeProvider{
         QStringLiteral("claude"), QStringLiteral("Claude"), QStringLiteral("claude"),
         QStringLiteral("Signed in"), true, true, false, true,
@@ -736,8 +763,13 @@ echo '{"summary":"Mock Codex slice","segments":[{"orientation":"vertical","coord
     QVERIFY(claudeArgs.contains(QStringLiteral("--tools")));
     const int toolsIdx = claudeArgs.indexOf(QStringLiteral("--tools"));
     QVERIFY(toolsIdx >= 0 && toolsIdx + 1 < claudeArgs.size());
-    QCOMPARE(claudeArgs.at(toolsIdx + 1), QString());
+    QCOMPARE(claudeArgs.at(toolsIdx + 1), QStringLiteral("Read"));
+    const int permIdx = claudeArgs.indexOf(QStringLiteral("--permission-mode"));
+    QVERIFY(permIdx >= 0 && permIdx + 1 < claudeArgs.size());
+    QCOMPARE(claudeArgs.at(permIdx + 1), QStringLiteral("dontAsk"));
+    QVERIFY(claudeArgs.contains(QStringLiteral("--strict-mcp-config")));
     QVERIFY(!claudeArgs.contains(QStringLiteral("--dangerously-skip-permissions")));
+    QVERIFY(claudeArgs.join(QLatin1Char(' ')).contains(QStringLiteral("./context.png")));
 
     // 4. Test malformed SVG response emits failed() cleanly (Review Focus #5).
     {
@@ -831,8 +863,9 @@ echo '{"summary":"Mock Codex slice","segments":[{"orientation":"vertical","coord
         QVERIFY(!QFileInfo::exists(sliceDir));
     }
 
-    // 8. Test `claude` valid SVG Fill renders to exact 120x44 with usedSvgMode=true.
+    // 8. Test `claude` valid SVG Fill renders to exact 120x44 with usedSvgMode=true and references ./context.png & ./mask.png.
     {
+        QFile::remove(traceDir + QStringLiteral("/claude_args.txt"));
         ScopedEnvVar svgGuard("CLAUDE_MOCK_MODE", QByteArray("svg"));
         ChunkFillWorker worker;
         QSignalSpy finishedSpy(&worker, &ChunkFillWorker::finished);
@@ -843,6 +876,15 @@ echo '{"summary":"Mock Codex slice","segments":[{"orientation":"vertical","coord
         const ChunkFillResult res = finishedSpy.takeFirst().at(0).value<ChunkFillResult>();
         QVERIFY(res.usedSvgMode);
         QCOMPARE(res.generatedImage.size(), QSize(120, 44));
+
+        QFile svgArgsFile(traceDir + QStringLiteral("/claude_args.txt"));
+        QVERIFY(svgArgsFile.open(QIODevice::ReadOnly));
+        const QString svgArgsStr = QString::fromUtf8(svgArgsFile.readAll());
+        QVERIFY(svgArgsStr.contains(QStringLiteral("--tools\nRead\n")));
+        QVERIFY(svgArgsStr.contains(QStringLiteral("--permission-mode\ndontAsk\n")));
+        QVERIFY(svgArgsStr.contains(QStringLiteral("--strict-mcp-config\n")));
+        QVERIFY(svgArgsStr.contains(QStringLiteral("./context.png")));
+        QVERIFY(svgArgsStr.contains(QStringLiteral("./mask.png")));
     }
 }
 
@@ -1152,6 +1194,129 @@ void TestAiProviders::testGenerationTokensPreventStaleQueuedCallbacks()
         QCOMPARE(args.at(0).toString(), QStringLiteral("agy"));
         QCOMPARE(args.at(1).toBool(), true);
     }
+}
+
+void TestAiProviders::testOpenAiChatCompletionsUsesGpt4oAndTestProbeTimeout()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+
+    QList<QByteArray> capturedBodies;
+    bool svgMode = false;
+
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
+        QTcpSocket* sock = server.nextPendingConnection();
+        auto buffer = std::make_shared<QByteArray>();
+        QObject::connect(sock, &QTcpSocket::readyRead, sock, [&, sock, buffer]() {
+            buffer->append(sock->readAll());
+            const int headerEnd = buffer->indexOf("\r\n\r\n");
+            if (headerEnd < 0) {
+                return;
+            }
+            const QByteArray headers = buffer->left(headerEnd);
+            int contentLength = 0;
+            for (const QByteArray& line : headers.split('\n')) {
+                if (line.toLower().startsWith("content-length:")) {
+                    contentLength = line.mid(15).trimmed().toInt();
+                }
+            }
+            if (buffer->size() < headerEnd + 4 + contentLength) {
+                return;
+            }
+            const QByteArray body = buffer->mid(headerEnd + 4, contentLength);
+            capturedBodies.push_back(body);
+
+            const QString contentText = svgMode
+                ? QStringLiteral("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 80 40\" width=\"80\" height=\"40\"><rect width=\"80\" height=\"40\" fill=\"#7aa2f7\"/></svg>")
+                : QStringLiteral("{\"summary\":\"OAI slice\",\"segments\":[{\"orientation\":\"horizontal\",\"coord\":30,\"start\":0,\"end\":100}]}");
+
+            const QJsonObject respJson{
+                {QStringLiteral("choices"),
+                 QJsonArray{QJsonObject{{QStringLiteral("message"),
+                                         QJsonObject{{QStringLiteral("content"), contentText}}}}}},
+            };
+            const QByteArray respBody = QJsonDocument(respJson).toJson(QJsonDocument::Compact);
+            const QByteArray httpResp = "HTTP/1.1 200 OK\r\n"
+                                        "Content-Type: application/json\r\n"
+                                        "Connection: close\r\n"
+                                        "Content-Length: "
+                + QByteArray::number(respBody.size()) + "\r\n\r\n" + respBody;
+            sock->write(httpResp);
+            sock->disconnectFromHost();
+        });
+    });
+
+    AppConfig cfg;
+    cfg.secrets.openaiApiKey = QStringLiteral("sk-test-openai-loopback");
+    cfg.openaiImageModel = QStringLiteral("gpt-image-1");
+
+    const QString endpoint = QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort());
+    AiProviderInfo openAiProvider{
+        QStringLiteral("openai"), QStringLiteral("OpenAI"), QStringLiteral("openai"),
+        QStringLiteral("API key configured"), true, true, true, true,
+        endpoint, cfg.openaiImageModel,
+    };
+
+    // 1. AutoSlicerWorker with OpenAI must send "model":"gpt-4o" (never "gpt-image-1").
+    {
+        AutoSlicerWorker slicer;
+        QSignalSpy finishedSpy(&slicer, &AutoSlicerWorker::finished);
+        QSignalSpy failedSpy(&slicer, &AutoSlicerWorker::failed);
+        QImage src(100, 100, QImage::Format_ARGB32);
+        src.fill(Qt::black);
+        slicer.start(src, openAiProvider, cfg);
+        QVERIFY(finishedSpy.wait(5000));
+        QCOMPARE(failedSpy.count(), 0);
+        QCOMPARE(capturedBodies.size(), 1);
+        const QJsonObject reqObj = QJsonDocument::fromJson(capturedBodies.last()).object();
+        QCOMPARE(reqObj.value(QStringLiteral("model")).toString(), QStringLiteral("gpt-4o"));
+    }
+
+    // 2. ChunkFillWorker SVG chat-completions path with OpenAI must also send "model":"gpt-4o".
+    {
+        svgMode = true;
+        AiProviderInfo openAiSvgOnly = openAiProvider;
+        openAiSvgOnly.supportsRasterFill = false;
+
+        ChunkFillRequest req;
+        req.canvasRect = QRect(0, 0, 80, 40);
+        req.userPrompt = QStringLiteral("Blue pill");
+        req.contextImage = QImage(100, 100, QImage::Format_ARGB32);
+        req.contextImage.fill(Qt::black);
+
+        ChunkFillWorker worker;
+        QSignalSpy finishedSpy(&worker, &ChunkFillWorker::finished);
+        QSignalSpy failedSpy(&worker, &ChunkFillWorker::failed);
+        worker.start(req, openAiSvgOnly, cfg);
+        QVERIFY(finishedSpy.wait(5000));
+        QCOMPARE(failedSpy.count(), 0);
+        QCOMPARE(capturedBodies.size(), 2);
+        const QJsonObject reqObj = QJsonDocument::fromJson(capturedBodies.last()).object();
+        QCOMPARE(reqObj.value(QStringLiteral("model")).toString(), QStringLiteral("gpt-4o"));
+    }
+
+    // 3. Hanging CLI probe triggers testProviderAsync timeout cleanly.
+    QTemporaryDir binDir;
+    QVERIFY(binDir.isValid());
+    QVERIFY(writeExecutableScript(binDir.filePath(QStringLiteral("claude")),
+                                  QStringLiteral("#!/bin/sh\nexec sleep 10\n")));
+    ScopedEnvVar pathGuard("PATH", binDir.path().toUtf8() + ":" + qgetenv("PATH"));
+
+    ProviderRegistry reg;
+    reg.setTestTimeoutMsForTest(120);
+    AiProviderInfo hangingClaude{
+        QStringLiteral("claude"), QStringLiteral("Claude"), QStringLiteral("claude"),
+        QStringLiteral("Signed in"), true, true, false, true,
+        QString(), QString(),
+    };
+    QSignalSpy testedSpy(&reg, &ProviderRegistry::providerTested);
+    reg.testProviderAsync(hangingClaude, cfg);
+    QVERIFY(testedSpy.wait(3000));
+    QCOMPARE(testedSpy.count(), 1);
+    const QList<QVariant> res = testedSpy.takeFirst();
+    QCOMPARE(res.at(0).toString(), QStringLiteral("claude"));
+    QCOMPARE(res.at(1).toBool(), false);
+    QVERIFY(res.at(2).toString().contains(QStringLiteral("Timed out")));
 }
 
 QTEST_MAIN(TestAiProviders)

@@ -452,6 +452,7 @@ ChunkModel::WeldResult ChunkModel::weldChunks(const QVector<int>& ids)
     bool allSameOpacity = true;
     const int firstGroup = selected.first()->groupId;
     bool allSameGroup = (firstGroup > 0);
+    QSet<int> affectedGroups;
 
     for (const Chunk* c : selected) {
         anyAi = anyAi || c->isAiCreated;
@@ -460,6 +461,9 @@ ChunkModel::WeldResult ChunkModel::weldChunks(const QVector<int>& ids)
         }
         if (c->groupId != firstGroup) {
             allSameGroup = false;
+        }
+        if (c->groupId > 0) {
+            affectedGroups.insert(c->groupId);
         }
     }
 
@@ -505,6 +509,9 @@ ChunkModel::WeldResult ChunkModel::weldChunks(const QVector<int>& ids)
     }
     const int mergedId = nextChunks[firstIndex].id;
     m_chunks = std::move(nextChunks);
+    if (mergedGroupId == 0 && !affectedGroups.isEmpty()) {
+        dissolveSingletonGroups(m_chunks, affectedGroups);
+    }
 
     return WeldResult{true, mergedId, QString()};
 }

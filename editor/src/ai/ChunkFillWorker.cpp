@@ -112,7 +112,11 @@ QString buildRasterPrompt(const ChunkFillRequest& req,
     return base;
 }
 
-QString buildSvgPrompt(const ChunkFillRequest& req, QSize targetSize, const QString& promptUsed)
+QString buildSvgPrompt(const ChunkFillRequest& req,
+                       QSize targetSize,
+                       const QString& promptUsed,
+                       bool hasContextFile = false,
+                       bool hasMaskFile = false)
 {
     const bool isSubRegion = (req.targetChunkId >= 0 && !req.localSubRect.isEmpty());
     const QString intention = req.userPrompt.trimmed().isEmpty()
@@ -134,6 +138,17 @@ QString buildSvgPrompt(const ChunkFillRequest& req, QSize targetSize, const QStr
                  "\nNote: this SVG will replace a %1x%2 sub-region of an existing UI chunk.")
                  .arg(targetSize.width())
                  .arg(targetSize.height());
+    }
+    if (hasContextFile) {
+        if (hasMaskFile) {
+            p += QStringLiteral(
+                "\nInspect ./context.png and ./mask.png (white marks the target region) in the "
+                "current directory to match surrounding UI style, colors, and alignment.");
+        } else {
+            p += QStringLiteral(
+                "\nInspect ./context.png in the current directory to match surrounding UI style, "
+                "colors, and alignment.");
+        }
     }
     p += buildPaletteNote(req.sampledHexPalette);
     return p;
@@ -661,8 +676,6 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
         return;
     }
 
-    const QString svgPrompt = buildSvgPrompt(req, m_targetSize, m_promptUsed);
-
     if (kind == QLatin1String("claude") || kind == QLatin1String("codex")
         || kind == QLatin1String("agy")) {
         const QString exePath = QStandardPaths::findExecutable(kind);
@@ -695,11 +708,18 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
             }
         }
 
+        const QString svgPrompt = buildSvgPrompt(
+            req, m_targetSize, m_promptUsed, !contextPath.isEmpty(), !maskPath.isEmpty());
+
         QStringList args;
         if (kind == QLatin1String("claude")) {
-            // Strictly read-only: no tools enabled.
-            args << QStringLiteral("-p") << QStringLiteral("--tools") << QString()
-                 << QStringLiteral("--output-format") << QStringLiteral("text") << svgPrompt;
+            // Strictly read-only: only Read tool enabled, non-interactive permission deny, no MCP servers.
+            args << QStringLiteral("-p")
+                 << QStringLiteral("--tools") << QStringLiteral("Read")
+                 << QStringLiteral("--permission-mode") << QStringLiteral("dontAsk")
+                 << QStringLiteral("--strict-mcp-config")
+                 << QStringLiteral("--output-format") << QStringLiteral("text")
+                 << svgPrompt;
         } else if (kind == QLatin1String("codex")) {
             m_codexOutputPath = m_tempDir->filePath(QStringLiteral("codex_last_message.txt"));
             args << QStringLiteral("exec") << QStringLiteral("--sandbox")
@@ -765,6 +785,7 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
 
     if (kind == QLatin1String("openrouter") || kind == QLatin1String("omarchy-model")
         || kind == QLatin1String("openai")) {
+        const QString svgPrompt = buildSvgPrompt(req, m_targetSize, m_promptUsed, false, false);
         QString defaultBase = QStringLiteral("https://openrouter.ai/api/v1");
         QString defaultModel = QStringLiteral("google/gemini-2.5-flash");
         QString apiKey;
@@ -792,9 +813,9 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
             }
         }
 
-        const QString model = provider.modelName.trimmed().isEmpty()
-            ? defaultModel
-            : provider.modelName.trimmed();
+        const QString model = (kind == QLatin1String("openai"))
+            ? QStringLiteral("gpt-4o")
+            : (provider.modelName.trimmed().isEmpty() ? defaultModel : provider.modelName.trimmed());
         const QString urlStr = ai_detail::buildOpenAiCompatibleUrl(
             provider.endpointUrl, defaultBase, QStringLiteral("/v1/chat/completions"));
 
@@ -870,6 +891,7 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
             ? QStringLiteral("gemini-4-hydrogen")
             : cfg.geminiVisionModel.trimmed();
         const QUrl url(ai_detail::buildGeminiUrl(provider.endpointUrl, model));
+        const QString svgPrompt = buildSvgPrompt(req, m_targetSize, m_promptUsed, false, false);
 
         QJsonArray parts;
         parts.append(QJsonObject{{QStringLiteral("text"), svgPrompt}});

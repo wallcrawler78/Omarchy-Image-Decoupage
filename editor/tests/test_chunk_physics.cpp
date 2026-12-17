@@ -333,6 +333,28 @@ void TestChunkPhysics::testGhostOverlapAndUnghostSnap()
             || a->rect().x() == b->rect().x() + b->rect().width()
             || a->rect().y() + a->rect().height() == b->rect().y()
             || a->rect().y() == b->rect().y() + b->rect().height());
+
+    // Unghosting near another ghosted chunk must ignore the ghosted chunk (never snap to it)
+    // and snap only to solid chunks / preserve !hasNonGhostOverlap().
+    ChunkModel ghostSnapModel;
+    const QSize snapFrame(400, 300);
+    ghostSnapModel.applyFromFaces(
+        makeGradientImage(snapFrame),
+        {QRect(0, 0, 100, 100), QRect(100, 0, 100, 100), QRect(200, 0, 100, 100)});
+    const int sId1 = findChunkAtOriginal(ghostSnapModel, QRect(0, 0, 100, 100));
+    const int sId2 = findChunkAtOriginal(ghostSnapModel, QRect(100, 0, 100, 100));
+    const int sId3 = findChunkAtOriginal(ghostSnapModel, QRect(200, 0, 100, 100));
+    QVERIFY(sId1 > 0 && sId2 > 0 && sId3 > 0);
+    // Ghost sId2 at (50, 150) and sId1 at (154, 150) (4px from sId2, far from solid sId3 at (200,0)).
+    ghostSnapModel.setGhosted({sId1, sId2}, true);
+    QVERIFY(ghostSnapModel.applyPositions({{sId2, QPoint(50, 150)}, {sId1, QPoint(154, 150)}}));
+    const MoveResult ignoreGhostSnap =
+        LayoutPhysics::unghost(ghostSnapModel, {sId1}, snapFrame, 14);
+    QCOMPARE(ignoreGhostSnap.outcome, MoveOutcome::Moved);
+    QVERIFY(applyMove(ghostSnapModel, ignoreGhostSnap));
+    ghostSnapModel.setGhosted({sId1}, false);
+    QCOMPARE(ghostSnapModel.find(sId1)->pos, QPoint(154, 150));
+    QVERIFY(!ghostSnapModel.hasNonGhostOverlap());
 }
 
 void TestChunkPhysics::testRigidGroupLeap()
@@ -528,6 +550,16 @@ void TestChunkPhysics::testReSplitAndWeld()
     QVERIFY(!weldFail.ok);
     QVERIFY(weldFail.reason.contains(QStringLiteral("Group"), Qt::CaseInsensitive));
     QCOMPARE(lModel.chunks().size(), 3);
+
+    // Welding a member of a 2-chunk group with an ungrouped chunk dissolves the leftover singleton group.
+    const int lId0 = findChunkAtOriginal(lModel, QRect(0, 0, 100, 100));
+    const int lId1 = findChunkAtOriginal(lModel, QRect(100, 0, 100, 100));
+    const int lId2 = findChunkAtOriginal(lModel, QRect(0, 100, 100, 100));
+    QVERIFY(lModel.groupChunks({lId0, lId2}) > 0);
+    const ChunkModel::WeldResult weldTop = lModel.weldChunks({lId0, lId1});
+    QVERIFY(weldTop.ok);
+    QCOMPARE(lModel.find(weldTop.mergedId)->groupId, 0);
+    QCOMPARE(lModel.find(lId2)->groupId, 0);
 }
 
 void TestChunkPhysics::testVariantsPreserveV0AndCycle()

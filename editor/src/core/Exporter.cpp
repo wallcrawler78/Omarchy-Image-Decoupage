@@ -143,13 +143,8 @@ QColor Exporter::samplePageBackdrop(const QImage& source, const QColor& fallback
         return fallback;
     }
 
-    const QImage rgba = (source.format() == QImage::Format_ARGB32
-                         || source.format() == QImage::Format_RGBA8888)
-        ? source
-        : source.convertToFormat(QImage::Format_ARGB32);
-
-    const int w = rgba.width();
-    const int h = rgba.height();
+    const int w = source.width();
+    const int h = source.height();
     const int strip = std::clamp(std::min(w, h) / 64, 1, 4);
     const qint64 approxBorderPixels =
         static_cast<qint64>(2) * strip * w + static_cast<qint64>(2) * strip * std::max(0, h - 2 * strip);
@@ -164,14 +159,27 @@ QColor Exporter::samplePageBackdrop(const QImage& source, const QColor& fallback
     greens.reserve(4096);
     blues.reserve(4096);
 
+    const bool fastArgb32 =
+        (source.format() == QImage::Format_ARGB32 || source.format() == QImage::Format_RGB32);
     auto samplePixel = [&](int x, int y) {
-        const QRgb px = rgba.pixel(x, y);
-        if (qAlpha(px) < 128) {
+        if (fastArgb32) {
+            const QRgb px = source.pixel(x, y);
+            const int alpha = (source.format() == QImage::Format_RGB32) ? 255 : qAlpha(px);
+            if (alpha < 128) {
+                return;
+            }
+            reds.push_back(qRed(px));
+            greens.push_back(qGreen(px));
+            blues.push_back(qBlue(px));
             return;
         }
-        reds.push_back(qRed(px));
-        greens.push_back(qGreen(px));
-        blues.push_back(qBlue(px));
+        const QColor px = source.pixelColor(x, y);
+        if (px.alpha() < 128) {
+            return;
+        }
+        reds.push_back(px.red());
+        greens.push_back(px.green());
+        blues.push_back(px.blue());
     };
 
     // Top and bottom strips (full width)
@@ -212,7 +220,8 @@ QColor Exporter::samplePageBackdrop(const QImage& source, const QColor& fallback
 QRect Exporter::computeExportBounds(const ChunkModel& chunks,
                                     const MarkupModel& markup,
                                     QSize sourceSize,
-                                    const ExportOptions& opts)
+                                    const ExportOptions& opts,
+                                    bool includeUnslicedSource)
 {
     const bool hasSourceFrame = sourceSize.isValid() && sourceSize.width() > 0 && sourceSize.height() > 0;
     const QRect frameRect = hasSourceFrame ? QRect(QPoint(0, 0), sourceSize) : QRect();
@@ -227,6 +236,10 @@ QRect Exporter::computeExportBounds(const ChunkModel& chunks,
             total = total.isValid() && !total.isEmpty() ? total.united(r) : r;
         }
     };
+
+    if (includeUnslicedSource && hasSourceFrame) {
+        uniteValid(frameRect);
+    }
 
     for (const Chunk& c : chunks.chunks()) {
         if (!chunkIncludedInExport(c, opts)) {
@@ -267,9 +280,11 @@ QImage Exporter::renderAssembled(const ChunkModel& chunks,
                                  const MarkupModel& markup,
                                  const QImage& source,
                                  const ThemePalette& theme,
-                                 const ExportOptions& opts)
+                                 const ExportOptions& opts,
+                                 bool includeUnslicedSource)
 {
-    const QRect bounds = computeExportBounds(chunks, markup, source.size(), opts);
+    const QRect bounds =
+        computeExportBounds(chunks, markup, source.size(), opts, includeUnslicedSource);
     if (!bounds.isValid() || bounds.isEmpty()) {
         return {};
     }
@@ -333,6 +348,10 @@ QImage Exporter::renderAssembled(const ChunkModel& chunks,
         p.restore();
     };
 
+    if (includeUnslicedSource && !source.isNull()) {
+        p.drawImage(QPoint(0, 0), source);
+    }
+
     for (const Chunk& c : chunks.chunks()) {
         if (!c.staged && !c.ghosted) {
             paintChunk(c, false);
@@ -360,13 +379,15 @@ bool Exporter::exportAssembledPng(const QString& filePath,
                                   const MarkupModel& markup,
                                   const QImage& source,
                                   const ThemePalette& theme,
-                                  const ExportOptions& opts)
+                                  const ExportOptions& opts,
+                                  bool includeUnslicedSource)
 {
     if (filePath.isEmpty()) {
         return false;
     }
 
-    const QImage rendered = renderAssembled(chunks, markup, source, theme, opts);
+    const QImage rendered =
+        renderAssembled(chunks, markup, source, theme, opts, includeUnslicedSource);
     if (rendered.isNull()) {
         return false;
     }
@@ -475,6 +496,73 @@ bool Exporter::exportIndividualSlices(const QString& folderDir,
         root.insert(QStringLiteral("sliceCount"), allChunks.size());
         root.insert(QStringLiteral("slices"), slicesArray);
         root.insert(QStringLiteral("deletedOriginalRects"), deletedArr);
+
+        QSaveFile manifest(dir.filePath(QStringLiteral("manifest.json")));
+        if (!manifest.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        manifest.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+        if (!manifest.commit()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool Exporter::exportSingleUnslicedFrame(const QString& folderDir,
+                                         const QImage& source,
+                                         bool writeManifest)
+{
+    if (folderDir.isEmpty() || source.isNull()) {
+        return false;
+    }
+
+    QDir dir(folderDir);
+    if (!dir.exists() && !QDir().mkpath(dir.absolutePath())) {
+        return false;
+    }
+
+    const QString fileName = QStringLiteral("slice_01.png");
+    const QString outPath = dir.filePath(fileName);
+    QSaveFile out(outPath);
+    if (!out.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    if (!source.save(&out, "PNG")) {
+        out.cancelWriting();
+        return false;
+    }
+    if (!out.commit()) {
+        return false;
+    }
+
+    if (writeManifest) {
+        const QRect fullRect(QPoint(0, 0), source.size());
+        QJsonObject entry;
+        entry.insert(QStringLiteral("id"), 1);
+        entry.insert(QStringLiteral("file"), fileName);
+        entry.insert(QStringLiteral("originalRect"), rectToJson(fullRect));
+        entry.insert(QStringLiteral("pos"),
+                     QJsonObject{{QStringLiteral("x"), 0}, {QStringLiteral("y"), 0}});
+        entry.insert(QStringLiteral("size"),
+                     QJsonObject{{QStringLiteral("w"), source.width()},
+                                 {QStringLiteral("h"), source.height()}});
+        entry.insert(QStringLiteral("opacity"), 1.0);
+        entry.insert(QStringLiteral("pinned"), false);
+        entry.insert(QStringLiteral("ghosted"), false);
+        entry.insert(QStringLiteral("staged"), false);
+        entry.insert(QStringLiteral("groupId"), 0);
+        entry.insert(QStringLiteral("isAiCreated"), false);
+        entry.insert(QStringLiteral("activeVariant"), 0);
+        entry.insert(QStringLiteral("aiPrompt"), QString());
+        entry.insert(QStringLiteral("provider"), QString());
+
+        QJsonObject root;
+        root.insert(QStringLiteral("version"), 1);
+        root.insert(QStringLiteral("sliceCount"), 1);
+        root.insert(QStringLiteral("slices"), QJsonArray{entry});
+        root.insert(QStringLiteral("deletedOriginalRects"), QJsonArray{});
 
         QSaveFile manifest(dir.filePath(QStringLiteral("manifest.json")));
         if (!manifest.open(QIODevice::WriteOnly)) {

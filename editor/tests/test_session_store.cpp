@@ -14,6 +14,8 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 
+#include <sys/stat.h>
+
 #include "core/ChunkModel.h"
 #include "core/MarkupModel.h"
 #include "core/SessionStore.h"
@@ -69,6 +71,7 @@ private slots:
     void testRevisionSwitchNeverClobbersDirtyDraft();
     void testStaleLockRecoveryAndCorruptRecents();
     void testPruneKeepsNewestAndNeverTouchesPinned();
+    void testSecondSaveSkipsRewritingImmutableSourcePng();
 };
 
 void TestSessionStore::testFullSessionRoundTripAndAssetDeduplication()
@@ -564,6 +567,42 @@ void TestSessionStore::testPruneKeepsNewestAndNeverTouchesPinned()
     }
     QVERIFY(QDir(lockedDir).exists());
     SessionStore::releaseLock(lockedDir);
+}
+
+void TestSessionStore::testSecondSaveSkipsRewritingImmutableSourcePng()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString sessionDir = SessionStore::createManagedSessionDir(tmp.filePath(QStringLiteral("sessions")));
+    QVERIFY(!sessionDir.isEmpty());
+
+    SessionData session;
+    session.sessionDir = sessionDir;
+    session.title = QStringLiteral("Tall Capture Perf");
+    session.sourceImage = makeQuadrantSourceImage();
+    session.workingDraft.slicedPhase = false;
+    session.workingDraft.sliceGraph = SliceGraph(session.sourceImage.size());
+
+    const QImage thumb = makeSolidVariantImage(QSize(64, 64), Qt::black);
+    QVERIFY(SessionStore::saveSession(session, thumb));
+
+    const QByteArray sourcePathUtf8 = QDir(sessionDir).filePath(QStringLiteral("source.png")).toUtf8();
+    struct stat stBefore{};
+    QCOMPARE(::stat(sourcePathUtf8.constData(), &stBefore), 0);
+
+    QTest::qWait(25);
+    MarkupItem stroke;
+    stroke.kind = MarkupKind::Rect;
+    stroke.rect = QRectF(10, 10, 30, 20);
+    session.workingDraft.markup.addItem(stroke);
+    QVERIFY(SessionStore::saveSession(session, thumb));
+
+    struct stat stAfter{};
+    QCOMPARE(::stat(sourcePathUtf8.constData(), &stAfter), 0);
+    QCOMPARE(stAfter.st_ino, stBefore.st_ino);
+    QCOMPARE(stAfter.st_mtim.tv_sec, stBefore.st_mtim.tv_sec);
+    QCOMPARE(stAfter.st_mtim.tv_nsec, stBefore.st_mtim.tv_nsec);
 }
 
 QTEST_MAIN(TestSessionStore)

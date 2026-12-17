@@ -669,14 +669,31 @@ MoveResult LayoutPhysics::unghost(const ChunkModel& model,
     }
 
     if (!movedUnitOverlapsStatics(unit.moving, QPoint(0, 0), unit.staticNonGhosted, true)) {
-        const QPoint snapped = snapDragPosition(model,
-                                                selectionIds,
-                                                unit.bounds.topLeft(),
-                                                sourceFrame,
-                                                snapThresholdPx,
-                                                nullptr);
-        const QPoint delta = snapped - unit.bounds.topLeft();
-        return MoveResult{MoveOutcome::Moved, buildTranslatedPositions(unit.moving, delta), {}, {}};
+        QPoint bestDelta(0, 0);
+        if (snapThresholdPx > 0) {
+            std::vector<int> targetXs;
+            std::vector<int> targetYs;
+            collectTargetEdges(unit.staticNonGhosted, sourceFrame, targetXs, targetYs);
+            const int sx =
+                findBestAxisSnap(unit.moving, bestDelta, true, targetXs, snapThresholdPx);
+            if (sx != 0
+                && !movedUnitOverlapsStatics(unit.moving,
+                                             bestDelta + QPoint(sx, 0),
+                                             unit.staticNonGhosted,
+                                             true)) {
+                bestDelta.rx() += sx;
+            }
+            const int sy =
+                findBestAxisSnap(unit.moving, bestDelta, false, targetYs, snapThresholdPx);
+            if (sy != 0
+                && !movedUnitOverlapsStatics(unit.moving,
+                                             bestDelta + QPoint(0, sy),
+                                             unit.staticNonGhosted,
+                                             true)) {
+                bestDelta.ry() += sy;
+            }
+        }
+        return MoveResult{MoveOutcome::Moved, buildTranslatedPositions(unit.moving, bestDelta), {}, {}};
     }
 
     std::vector<int> candDx{0};

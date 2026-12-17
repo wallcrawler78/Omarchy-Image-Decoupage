@@ -142,6 +142,7 @@ protected:
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
+    bool focusNextPrevChild(bool next) override;
 
 private:
     enum class DragMode {
@@ -259,6 +260,9 @@ private:
 
     QVector<QRect> m_cachedHoles;
     QColor m_cachedBackdropColor;
+    qint64 m_cachedBackdropSourceKey = 0;
+    QRgb m_cachedBackdropFallbackRgba = 0;
+    bool m_hasCachedBackdrop = false;
     mutable QHash<QString, QPixmap> m_badgePixmapCache;
     std::optional<CutSegment> m_hoveredSliceSegment;
     int m_hoveredChunkId = -1;

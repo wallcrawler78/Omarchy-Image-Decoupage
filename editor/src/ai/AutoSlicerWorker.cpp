@@ -385,9 +385,13 @@ void AutoSlicerWorker::start(const QImage& sourceImage,
         QStringList args;
         QString codexOutPath;
         if (kind == QLatin1String("claude")) {
-            // Strictly read-only: no tools enabled.
-            args << QStringLiteral("-p") << QStringLiteral("--tools") << QString()
-                 << QStringLiteral("--output-format") << QStringLiteral("text") << prompt;
+            // Strictly read-only: only Read tool enabled, non-interactive permission deny, no MCP servers.
+            args << QStringLiteral("-p")
+                 << QStringLiteral("--tools") << QStringLiteral("Read")
+                 << QStringLiteral("--permission-mode") << QStringLiteral("dontAsk")
+                 << QStringLiteral("--strict-mcp-config")
+                 << QStringLiteral("--output-format") << QStringLiteral("text")
+                 << prompt;
         } else if (kind == QLatin1String("codex")) {
             codexOutPath = m_tempDir->filePath(QStringLiteral("codex_last_message.txt"));
             args << QStringLiteral("exec") << QStringLiteral("--sandbox")
@@ -544,9 +548,9 @@ void AutoSlicerWorker::start(const QImage& sourceImage,
             }
         }
 
-        const QString model = provider.modelName.trimmed().isEmpty()
-            ? defaultModel
-            : provider.modelName.trimmed();
+        const QString model = (kind == QLatin1String("openai"))
+            ? QStringLiteral("gpt-4o")
+            : (provider.modelName.trimmed().isEmpty() ? defaultModel : provider.modelName.trimmed());
         const QString urlStr = ai_detail::buildOpenAiCompatibleUrl(
             provider.endpointUrl, defaultBase, QStringLiteral("/v1/chat/completions"));
 

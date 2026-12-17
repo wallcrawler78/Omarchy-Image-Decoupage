@@ -48,6 +48,7 @@ public:
     void refreshAsync(const AppConfig& cfg);
     void testProviderAsync(const AiProviderInfo& provider, const AppConfig& cfg);
     void setProvidersForTest(const QVector<AiProviderInfo>& providers);
+    void setTestTimeoutMsForTest(int ms);
 
     static QVector<AiProviderInfo> parseOmarchyAccountsJson(const QByteArray& json,
                                                             const QMap<QString, QString>& foundClis);
@@ -84,6 +85,8 @@ private:
 
     QProcess* m_testProc = nullptr;
     QNetworkReply* m_testReply = nullptr;
+    QTimer* m_testTimeout = nullptr;
+    int m_testTimeoutMs = 5000;
     std::uint64_t m_refreshGeneration = 0;
     std::uint64_t m_testGeneration = 0;
 };

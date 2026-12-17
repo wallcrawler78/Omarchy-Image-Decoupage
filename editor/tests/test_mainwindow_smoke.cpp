@@ -7,12 +7,18 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPainter>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSet>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QToolButton>
+
+#include <unistd.h>
 
 #include "core/Exporter.h"
 #include "core/SessionStore.h"
@@ -73,6 +79,9 @@ private slots:
     void testUndoRedoAfterImmutableRevisionEditDoesNotDuplicateDraft();
     void testClickingActiveLayerAndRevisionPillsKeepsThemChecked();
     void testAiFillContextAndMaskAlignmentOutsideExportBounds();
+    void testPhase1ExportClipboardThumbnailAndSingleUnslicedSlices();
+    void testTabLayerToggleFocusAndLeftDockLayout();
+    void testSaveSessionAsLockSafetySameDirReopenRevisionNamingAndSessionJsonOpen();
 };
 
 void TestMainWindowSmoke::testOpenImageSliceApplyStageAndRevisionFlow()
@@ -691,6 +700,193 @@ void TestMainWindowSmoke::testAiFillContextAndMaskAlignmentOutsideExportBounds()
     QCOMPARE(QColor(reqBottomRight.binaryMask.pixel(235, 195)), QColor(Qt::black));
     // Top-left quadrant chunk at canvas (0,0) aligns at (16, 16)
     QCOMPARE(QColor(reqBottomRight.contextImage.pixel(16, 16)), QColor(0xf7, 0x76, 0x8e));
+}
+
+void TestMainWindowSmoke::testPhase1ExportClipboardThumbnailAndSingleUnslicedSlices()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString pngPath = tmp.filePath(QStringLiteral("phase1_src.png"));
+    QVERIFY(makeTestQuadrantImage(QSize(240, 180)).save(pngPath, "PNG"));
+
+    MainWindow win(makeIsolatedPaths(tmp));
+    win.config().backdropMode = ExportBackdropMode::ThemeSurface;
+    win.config().boundsMode = ExportBoundsMode::OriginalFrame;
+    win.config().strictOriginalCrop = true;
+    win.resize(1280, 820);
+    win.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+    QVERIFY(win.openImageFile(pngPath));
+    QVERIFY(!win.documentState().slicedPhase);
+
+    // Individual Slices menu action is disabled in Phase 1 before Apply Cuts.
+    QMenu* exportMenu = win.exportButton()->menu();
+    QVERIFY(exportMenu);
+    QAction* slicesAct = exportMenu->actions().value(2, nullptr);
+    QVERIFY(slicesAct);
+    QVERIFY(!slicesAct->isEnabled());
+
+    // Add a markup rectangle stroke spanning into the blue top-right quadrant in Phase 1.
+    QTest::mouseClick(win.actionButton(ActionId::MarkupRect), Qt::LeftButton);
+    QCOMPARE(win.canvas()->activeLayer(), ActiveLayer::Markup);
+    const QPoint p1 = win.canvas()->canvasToWidget(QPointF(20.0, 20.0)).toPoint();
+    const QPoint p2 = win.canvas()->canvasToWidget(QPointF(160.0, 60.0)).toPoint();
+    QTest::mousePress(win.canvas(), Qt::LeftButton, Qt::NoModifier, p1);
+    QTest::mouseMove(win.canvas(), p2);
+    QTest::mouseRelease(win.canvas(), Qt::LeftButton, Qt::NoModifier, p2);
+    QCOMPARE(win.documentState().markup.items().size(), 1);
+
+    // Save session and verify thumb.png renders actual source pixels (multiple quadrant colors, not flat backdrop).
+    QVERIFY(win.saveCurrentSession());
+    const QImage thumb(QDir(win.session().sessionDir).filePath(QStringLiteral("thumb.png")));
+    QVERIFY(!thumb.isNull());
+    QSet<QRgb> thumbColors;
+    for (int y = 0; y < thumb.height(); y += 4) {
+        for (int x = 0; x < thumb.width(); x += 4) {
+            thumbColors.insert(thumb.pixelColor(x, y).rgb());
+        }
+    }
+    QVERIFY2(thumbColors.size() >= 4, "Phase 1 thumb.png must contain actual screenshot quadrant pixels");
+
+    // Export single PNG in Phase 1 -> contains source quadrant pixels + markup stroke.
+    const QString outPng = tmp.filePath(QStringLiteral("phase1_export.png"));
+    QVERIFY(win.exportSingleImageTo(outPng));
+    const QImage exported(outPng);
+    QCOMPARE(exported.size(), QSize(240, 180));
+    QCOMPARE(exported.pixelColor(180, 30), QColor(0x7a, 0xa2, 0xf7));
+    QCOMPARE(exported.pixelColor(30, 150), QColor(0x9e, 0xce, 0x6a));
+    QCOMPARE(exported.pixelColor(180, 150), QColor(0xe0, 0xaf, 0x68));
+    QVERIFY(exported.pixelColor(160, 20) != QColor(0x7a, 0xa2, 0xf7)); // rose markup rect over blue quadrant
+
+    // Copy assembled image to clipboard in Phase 1 -> contains actual screenshot pixels + markup.
+    QVERIFY(win.copyAssembledImageToClipboard());
+    const QImage clipImg = QGuiApplication::clipboard()->image();
+    QCOMPARE(clipImg.size(), QSize(240, 180));
+    QCOMPARE(clipImg.pixelColor(180, 30), QColor(0x7a, 0xa2, 0xf7));
+    QCOMPARE(clipImg.pixelColor(30, 150), QColor(0x9e, 0xce, 0x6a));
+
+    // Direct call to exportSlicesTo() in Phase 1 falls back cleanly to single slice_01.png + manifest.json.
+    const QString phase1SlicesDir = tmp.filePath(QStringLiteral("phase1_slices"));
+    QVERIFY(win.exportSlicesTo(phase1SlicesDir));
+    QVERIFY(QFileInfo::exists(QDir(phase1SlicesDir).filePath(QStringLiteral("slice_01.png"))));
+    QVERIFY(QFileInfo::exists(QDir(phase1SlicesDir).filePath(QStringLiteral("manifest.json"))));
+    const QImage slice1(QDir(phase1SlicesDir).filePath(QStringLiteral("slice_01.png")));
+    QCOMPARE(slice1.size(), QSize(240, 180));
+    QCOMPARE(slice1.pixelColor(180, 30), QColor(0x7a, 0xa2, 0xf7));
+}
+
+void TestMainWindowSmoke::testTabLayerToggleFocusAndLeftDockLayout()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString pngPath = tmp.filePath(QStringLiteral("tab_focus.png"));
+    QVERIFY(makeTestQuadrantImage(QSize(200, 160)).save(pngPath, "PNG"));
+
+    MainWindow win(makeIsolatedPaths(tmp));
+    win.resize(1280, 820);
+    win.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&win));
+    win.activateWindow();
+    QApplication::processEvents();
+
+    QVERIFY(win.openImageFile(pngPath));
+    QApplication::processEvents();
+
+    auto* leftScroll = win.findChild<QScrollArea*>(QStringLiteral("LeftToolbarScroll"));
+    auto* trayScroll = win.findChild<QScrollArea*>(QStringLiteral("StagingTrayScroll"));
+    QVERIFY(leftScroll && trayScroll);
+    QCOMPARE(leftScroll->focusPolicy(), Qt::NoFocus);
+    QCOMPARE(trayScroll->focusPolicy(), Qt::NoFocus);
+    QCOMPARE(leftScroll->verticalScrollBar()->maximum(), 0);
+
+    QCOMPARE(win.focusWidget(), win.canvas());
+    QVERIFY(win.canvas()->hasFocus());
+    QCOMPARE(win.canvas()->activeLayer(), ActiveLayer::Chunks);
+
+    // Tab toggles Chunks -> Markup directly without moving focus to any scroll area.
+    QTest::keyClick(win.canvas(), Qt::Key_Tab);
+    QCOMPARE(win.canvas()->activeLayer(), ActiveLayer::Markup);
+    QCOMPARE(win.focusWidget(), win.canvas());
+    QVERIFY(win.canvas()->hasFocus());
+    QVERIFY(!win.actionButton(ActionId::DeleteChunk)->isEnabled());
+
+    // Tab toggles Markup -> Chunks cleanly.
+    QTest::keyClick(win.canvas(), Qt::Key_Tab);
+    QCOMPARE(win.canvas()->activeLayer(), ActiveLayer::Chunks);
+    QCOMPARE(win.focusWidget(), win.canvas());
+    QVERIFY(win.canvas()->hasFocus());
+}
+
+void TestMainWindowSmoke::testSaveSessionAsLockSafetySameDirReopenRevisionNamingAndSessionJsonOpen()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString pngPath = tmp.filePath(QStringLiteral("lock_safety.png"));
+    QVERIFY(makeTestQuadrantImage(QSize(200, 160)).save(pngPath, "PNG"));
+
+    MainWindow win(makeIsolatedPaths(tmp));
+    win.resize(1280, 820);
+    win.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&win));
+    QVERIFY(win.openImageFile(pngPath));
+
+    const QString origDir = win.session().sessionDir;
+    const QString origTitle = win.session().title;
+    QVERIFY(!origDir.isEmpty());
+    QVERIFY(win.session().isManagedScratch);
+
+    // Lock target dir with another live PID (PID 1 exists on Linux).
+    const QString lockedDir = tmp.filePath(QStringLiteral("locked_bundle.decoupage"));
+    QVERIFY(QDir().mkpath(lockedDir));
+    QVERIFY(QFileInfo::exists(QStringLiteral("/proc/1")));
+    {
+        QFile lockFile(QDir(lockedDir).filePath(QStringLiteral(".lock")));
+        QVERIFY(lockFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        lockFile.write("1\n");
+    }
+
+    QVERIFY(!win.saveSessionAs(lockedDir));
+    QCOMPARE(win.session().sessionDir, origDir);
+    QCOMPARE(win.session().title, origTitle);
+    QCOMPARE(win.session().isManagedScratch, true);
+
+    // Unlocked target succeeds and releases old lock.
+    const QString savedAsDir = tmp.filePath(QStringLiteral("saved_project.decoupage"));
+    QVERIFY(win.saveSessionAs(savedAsDir));
+    QCOMPARE(QDir::cleanPath(win.session().sessionDir), QDir::cleanPath(savedAsDir));
+    QCOMPARE(win.session().isManagedScratch, false);
+    QVERIFY(!QFileInfo::exists(QDir(origDir).filePath(QStringLiteral(".lock"))));
+
+    // Revision naming uses max existing Rev N + 1 so deleting Rev 1 does not duplicate Rev 2.
+    QVERIFY(win.triggerAction(ActionId::SliceV));
+    const QPoint centerW = win.canvas()->canvasToWidget(QPointF(100.0, 80.0)).toPoint();
+    QTest::mouseClick(win.canvas(), Qt::LeftButton, Qt::NoModifier, centerW);
+    QVERIFY(win.triggerAction(ActionId::ApplyCuts));
+
+    const QString rev1Id = win.saveRevision();
+    const QString rev2Id = win.saveRevision();
+    QCOMPARE(win.session().revisions.at(0).name, QStringLiteral("Rev 1"));
+    QCOMPARE(win.session().revisions.at(1).name, QStringLiteral("Rev 2"));
+    QVERIFY(win.deleteRevisionById(rev1Id));
+    const QString rev3Id = win.saveRevision();
+    QVERIFY(!rev2Id.isEmpty() && !rev3Id.isEmpty());
+    QCOMPARE(win.session().revisions.last().name, QStringLiteral("Rev 3"));
+    QVERIFY(win.saveCurrentSession());
+
+    // Reopening same dir cancels AI busy shimmer cleanly.
+    win.canvas()->setAiBusyRect(QRect(0, 0, 50, 50));
+    QVERIFY(win.canvas()->aiBusyRect().has_value());
+    QVERIFY(win.openSessionDir(savedAsDir));
+    QVERIFY(!win.canvas()->aiBusyRect().has_value());
+
+    // Opening <bundle.decoupage>/session.json via openImageFile routes to openSessionDir cleanly.
+    QVERIFY(win.openImageFile(QDir(savedAsDir).filePath(QStringLiteral("session.json"))));
+    QCOMPARE(QDir::cleanPath(win.session().sessionDir), QDir::cleanPath(savedAsDir));
+    QCOMPARE(win.session().revisions.size(), 2);
 }
 
 QTEST_MAIN(TestMainWindowSmoke)

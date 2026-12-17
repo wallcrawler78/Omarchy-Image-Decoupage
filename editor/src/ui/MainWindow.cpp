@@ -300,6 +300,7 @@ MainWindow::MainWindow(const StoragePaths& paths, QWidget* parent)
     refreshRevisionsStrip();
     refreshZoomLabel();
     refreshWelcomeOverlay();
+    m_canvas->setFocus();
 
     m_providerRegistry->refreshAsync(m_config);
 }
@@ -544,12 +545,13 @@ QWidget* MainWindow::buildHeaderBar()
     m_exportBtn->setIconSize(QSize(16, 16));
     m_exportBtn->setFocusPolicy(Qt::NoFocus);
     m_exportMenu = new QMenu(m_exportBtn);
-    QAction* actQuick = m_exportMenu->addAction(QStringLiteral("Quick Save to Default Folder"));
-    QAction* actAs = m_exportMenu->addAction(QStringLiteral("Export Single PNG As…"));
-    QAction* actSlices = m_exportMenu->addAction(QStringLiteral("Export Individual Slices to Folder…"));
-    connect(actQuick, &QAction::triggered, this, [this]() { triggerAction(ActionId::QuickExport); });
-    connect(actAs, &QAction::triggered, this, [this]() { triggerAction(ActionId::ExportAs); });
-    connect(actSlices, &QAction::triggered, this, &MainWindow::exportSlicesDialog);
+    m_exportMenu->setToolTipsVisible(true);
+    m_exportQuickAction = m_exportMenu->addAction(QStringLiteral("Quick Save to Default Folder"));
+    m_exportAsAction = m_exportMenu->addAction(QStringLiteral("Export Single PNG As…"));
+    m_exportSlicesAction = m_exportMenu->addAction(QStringLiteral("Export Individual Slices to Folder…"));
+    connect(m_exportQuickAction, &QAction::triggered, this, [this]() { triggerAction(ActionId::QuickExport); });
+    connect(m_exportAsAction, &QAction::triggered, this, [this]() { triggerAction(ActionId::ExportAs); });
+    connect(m_exportSlicesAction, &QAction::triggered, this, &MainWindow::exportSlicesDialog);
     m_exportBtn->setMenu(m_exportMenu);
     connect(m_exportBtn, &QToolButton::clicked, this,
             [this]() { triggerAction(ActionId::QuickExport); });
@@ -583,7 +585,7 @@ QToolButton* MainWindow::makeToolActionButton(ActionId action,
     btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     btn->setIconSize(QSize(iconPx, iconPx));
     btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    btn->setMinimumHeight(29);
+    btn->setMinimumHeight(25);
     btn->setFocusPolicy(Qt::NoFocus);
     btn->setCursor(Qt::PointingHandCursor);
 
@@ -610,20 +612,21 @@ QWidget* MainWindow::buildLeftToolbars()
     m_leftScroll->setWidgetResizable(true);
     m_leftScroll->setFrameShape(QFrame::NoFrame);
     m_leftScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_leftScroll->setFocusPolicy(Qt::NoFocus);
     m_leftScroll->setFixedWidth(216);
 
     auto* container = new QWidget(m_leftScroll);
     auto* vLayout = new QVBoxLayout(container);
     vLayout->setContentsMargins(0, 0, 2, 0);
-    vLayout->setSpacing(8);
+    vLayout->setSpacing(6);
 
     // Card 1: SLICE & CHUNKS
     m_chunksCard = new QFrame(container);
     m_chunksCard->setObjectName(QStringLiteral("ChunksToolbarCard"));
     m_chunksCard->setProperty("card", true);
     auto* chunksOuter = new QVBoxLayout(m_chunksCard);
-    chunksOuter->setContentsMargins(8, 8, 8, 8);
-    chunksOuter->setSpacing(6);
+    chunksOuter->setContentsMargins(7, 6, 7, 6);
+    chunksOuter->setSpacing(4);
 
     auto* chunksHeader = new QLabel(QStringLiteral("SLICE & CHUNKS"), m_chunksCard);
     chunksHeader->setObjectName(QStringLiteral("ChunksCardHeader"));
@@ -635,7 +638,7 @@ QWidget* MainWindow::buildLeftToolbars()
 
     auto* sliceGrid = new QGridLayout();
     sliceGrid->setContentsMargins(0, 0, 0, 0);
-    sliceGrid->setSpacing(4);
+    sliceGrid->setSpacing(3);
     sliceGrid->addWidget(
         makeToolActionButton(ActionId::SelectMove, QStringLiteral("select-hand"), QStringLiteral("Move"), true, false),
         0, 0);
@@ -669,7 +672,7 @@ QWidget* MainWindow::buildLeftToolbars()
 
     auto* chunkGrid = new QGridLayout();
     chunkGrid->setContentsMargins(0, 0, 0, 0);
-    chunkGrid->setSpacing(4);
+    chunkGrid->setSpacing(3);
     chunkGrid->addWidget(
         makeToolActionButton(ActionId::ToggleGhost, QStringLiteral("ghost"), QStringLiteral("Ghost"), true, false),
         0, 0);
@@ -712,8 +715,8 @@ QWidget* MainWindow::buildLeftToolbars()
     m_markupCard->setObjectName(QStringLiteral("MarkupToolbarCard"));
     m_markupCard->setProperty("card", true);
     auto* markupOuter = new QVBoxLayout(m_markupCard);
-    markupOuter->setContentsMargins(8, 8, 8, 8);
-    markupOuter->setSpacing(6);
+    markupOuter->setContentsMargins(7, 6, 7, 6);
+    markupOuter->setSpacing(4);
 
     auto* markupHeader = new QLabel(QStringLiteral("MARKUP"), m_markupCard);
     markupHeader->setObjectName(QStringLiteral("MarkupCardHeader"));
@@ -721,7 +724,7 @@ QWidget* MainWindow::buildLeftToolbars()
 
     auto* markupGrid = new QGridLayout();
     markupGrid->setContentsMargins(0, 0, 0, 0);
-    markupGrid->setSpacing(4);
+    markupGrid->setSpacing(3);
     markupGrid->addWidget(
         makeToolActionButton(ActionId::MarkupSelect, QStringLiteral("markup-select"), QStringLiteral("Select"), true, true),
         0, 0);
@@ -755,7 +758,7 @@ QWidget* MainWindow::buildLeftToolbars()
 
     // Markup Color Swatches
     auto* swatchRow = new QHBoxLayout();
-    swatchRow->setContentsMargins(0, 2, 0, 2);
+    swatchRow->setContentsMargins(0, 0, 0, 0);
     swatchRow->setSpacing(5);
     m_swatchColors = {
         QColor(0xf7, 0x76, 0x8e), // Rose/Danger
@@ -884,6 +887,7 @@ QWidget* MainWindow::buildRightDock()
     trayScroll->setWidgetResizable(true);
     trayScroll->setFrameShape(QFrame::NoFrame);
     trayScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    trayScroll->setFocusPolicy(Qt::NoFocus);
 
     auto* trayInner = new QWidget(trayScroll);
     m_stagingCardsLayout = new QVBoxLayout(trayInner);
@@ -1308,6 +1312,9 @@ QPushButton#StagingCardBtn {
     padding: 5px 6px;
     border-radius: 7px;
 }
+QScrollArea#LeftToolbarScroll QToolButton {
+    padding: 2px 6px;
+}
 )")
                .arg(pal.background.name(QColor::HexRgb),
                     pal.border.name(QColor::HexRgb),
@@ -1501,8 +1508,7 @@ void MainWindow::syncActionEnablement()
     setActEnabled(ActionId::TogglePin, phase2 && hasSel);
     setActEnabled(ActionId::StageChunk, phase2 && hasSel);
     setActEnabled(ActionId::DuplicateChunk, phase2 && hasSel);
-    setActEnabled(ActionId::DeleteChunk,
-                  (phase2 && hasSel) || (m_canvas && m_canvas->activeLayer() == ActiveLayer::Markup));
+    setActEnabled(ActionId::DeleteChunk, phase2 && hasSel);
     setActEnabled(ActionId::EdgeAlignCycle,
                   phase2 && m_canvas && m_canvas->selectedChunkIds().size() == 1);
     setActEnabled(ActionId::WeldChunks,
@@ -1515,6 +1521,20 @@ void MainWindow::syncActionEnablement()
     setActEnabled(ActionId::SaveSession, hasDoc);
     setActEnabled(ActionId::CopyImage, hasDoc);
     setActEnabled(ActionId::QuickExport, hasDoc);
+    if (m_exportQuickAction) {
+        m_exportQuickAction->setEnabled(hasDoc);
+    }
+    if (m_exportAsAction) {
+        m_exportAsAction->setEnabled(hasDoc);
+    }
+    if (m_exportSlicesAction) {
+        const bool canExportSlices = phase2 && !m_docState.chunks.chunks().isEmpty();
+        m_exportSlicesAction->setEnabled(canExportSlices);
+        m_exportSlicesAction->setToolTip(
+            canExportSlices
+                ? QStringLiteral("Export each chunk as slice_XX.png with manifest.json")
+                : QStringLiteral("Apply cuts first to slice the image into individual pieces."));
+    }
     if (m_copyNotesBtn) {
         m_copyNotesBtn->setEnabled(hasDoc);
     }
@@ -1863,9 +1883,11 @@ void MainWindow::openImageDialog()
 {
     const QString path = QFileDialog::getOpenFileName(
         this,
-        QStringLiteral("Open Image"),
+        QStringLiteral("Open Image or Session"),
         QDir::homePath(),
-        QStringLiteral("Images (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*)"));
+        QStringLiteral("Images & Sessions (*.png *.jpg *.jpeg *.webp *.bmp session.json);;"
+                       "Images (*.png *.jpg *.jpeg *.webp *.bmp);;"
+                       "Decoupage Sessions (session.json);;All Files (*)"));
     if (!path.isEmpty()) {
         openImageFile(path);
     }
@@ -1920,14 +1942,23 @@ void MainWindow::exportSlicesDialog()
     }
 }
 
-void MainWindow::closeActiveSessionAndReleaseLock(bool flushSave)
+void MainWindow::cancelPendingSessionWork()
 {
     m_autoSaveTimer.stop();
-    m_autoSlicerWorker->cancel();
-    m_chunkFillWorker->cancel();
+    if (m_autoSlicerWorker) {
+        m_autoSlicerWorker->cancel();
+    }
+    if (m_chunkFillWorker) {
+        m_chunkFillWorker->cancel();
+    }
     if (m_canvas) {
         m_canvas->setAiBusyRect(std::nullopt);
     }
+}
+
+void MainWindow::closeActiveSessionAndReleaseLock(bool flushSave)
+{
+    cancelPendingSessionWork();
     if (!m_session.sessionDir.isEmpty()) {
         if (flushSave) {
             saveCurrentSession();
@@ -1961,6 +1992,7 @@ void MainWindow::bindLoadedSession(SessionData loaded)
     refreshRevisionsStrip();
     refreshZoomLabel();
     refreshWelcomeOverlay();
+    m_canvas->setFocus();
 }
 
 bool MainWindow::openImageFile(const QString& pngPath)
@@ -1968,6 +2000,9 @@ bool MainWindow::openImageFile(const QString& pngPath)
     const QFileInfo info(pngPath);
     if (info.isDir() || pngPath.endsWith(QStringLiteral(".decoupage"), Qt::CaseInsensitive)) {
         return openSessionDir(pngPath);
+    }
+    if (info.fileName().compare(QStringLiteral("session.json"), Qt::CaseInsensitive) == 0) {
+        return openSessionDir(info.absolutePath());
     }
 
     const QImage img(pngPath);
@@ -2023,18 +2058,25 @@ bool MainWindow::openSessionDir(const QString& decoupageDir)
         return false;
     }
 
+    const QString targetClean = QDir::cleanPath(decoupageDir);
+    const bool sameDir =
+        !m_session.sessionDir.isEmpty() && QDir::cleanPath(m_session.sessionDir) == targetClean;
+
     QString err;
     std::optional<SessionData> loaded = SessionStore::loadSession(decoupageDir, &err);
     if (!loaded.has_value()) {
-        SessionStore::releaseLock(decoupageDir);
+        if (!sameDir) {
+            SessionStore::releaseLock(decoupageDir);
+        }
         showStatusHint(err.isEmpty() ? QStringLiteral("Failed to load session.") : err);
         return false;
     }
 
-    // Close previous session (re-acquire target lock cleanly if needed)
-    const QString targetClean = QDir::cleanPath(decoupageDir);
-    if (!m_session.sessionDir.isEmpty() && QDir::cleanPath(m_session.sessionDir) != targetClean) {
+    // Close previous session (or clear pending autosave / AI jobs if reopening same session dir)
+    if (!m_session.sessionDir.isEmpty() && !sameDir) {
         closeActiveSessionAndReleaseLock(true);
+    } else {
+        cancelPendingSessionWork();
     }
 
     bindLoadedSession(std::move(*loaded));
@@ -2101,7 +2143,8 @@ QImage MainWindow::renderPreviewThumbnail() const
         m_docState.markup,
         m_session.sourceImage,
         effectivePalette(),
-        Exporter::optionsFromConfig(m_config));
+        Exporter::optionsFromConfig(m_config),
+        !m_docState.slicedPhase);
     const QImage& base = !rendered.isNull() ? rendered : m_session.sourceImage;
     if (base.isNull()) {
         return {};
@@ -2156,7 +2199,26 @@ bool MainWindow::saveSessionAs(const QString& decoupageDir)
     if (decoupageDir.isEmpty()) {
         return false;
     }
+
     const QString oldDir = m_session.sessionDir;
+    const QString oldTitle = m_session.title;
+    const bool oldManaged = m_session.isManagedScratch;
+    const bool sameTarget =
+        !oldDir.isEmpty() && QDir::cleanPath(oldDir) == QDir::cleanPath(decoupageDir);
+
+    qint64 holderPid = 0;
+    if (!SessionStore::acquireLock(decoupageDir, &holderPid)) {
+        const QString msg = holderPid > 0
+            ? QStringLiteral("Cannot save here — session is locked by running process PID %1.")
+                  .arg(holderPid)
+            : QStringLiteral("Cannot save here — session directory is locked by another process.");
+        showStatusHint(msg);
+        if (!isHeadlessOffscreen()) {
+            QMessageBox::warning(this, QStringLiteral("Session Locked"), msg);
+        }
+        return false;
+    }
+
     m_session.sessionDir = decoupageDir;
     m_session.isManagedScratch = false;
     const QString base = QFileInfo(decoupageDir).completeBaseName();
@@ -2164,15 +2226,23 @@ bool MainWindow::saveSessionAs(const QString& decoupageDir)
         m_session.title = base;
     }
 
-    SessionStore::acquireLock(m_session.sessionDir);
     const bool ok = saveCurrentSession();
-    if (ok && !oldDir.isEmpty() && QDir::cleanPath(oldDir) != QDir::cleanPath(m_session.sessionDir)) {
+    if (!ok) {
+        if (!sameTarget) {
+            SessionStore::releaseLock(decoupageDir);
+        }
+        m_session.sessionDir = oldDir;
+        m_session.title = oldTitle;
+        m_session.isManagedScratch = oldManaged;
+        refreshHeaderSessionInfo();
+        return false;
+    }
+
+    if (!oldDir.isEmpty() && !sameTarget) {
         SessionStore::releaseLock(oldDir);
     }
-    if (ok) {
-        showStatusHint(QStringLiteral("Saved session bundle: %1").arg(m_session.sessionDir));
-    }
-    return ok;
+    showStatusHint(QStringLiteral("Saved session bundle: %1").arg(m_session.sessionDir));
+    return true;
 }
 
 QString MainWindow::expandUserPath(const QString& rawPath) const
@@ -2230,8 +2300,13 @@ bool MainWindow::exportSingleImageTo(const QString& pngPath)
     }
     const ExportOptions opts = Exporter::optionsFromConfig(m_config);
     const ThemePalette pal = effectivePalette();
-    if (!Exporter::exportAssembledPng(
-            pngPath, m_docState.chunks, m_docState.markup, m_session.sourceImage, pal, opts)) {
+    if (!Exporter::exportAssembledPng(pngPath,
+                                      m_docState.chunks,
+                                      m_docState.markup,
+                                      m_session.sourceImage,
+                                      pal,
+                                      opts,
+                                      !m_docState.slicedPhase)) {
         showStatusHint(QStringLiteral("Failed to export PNG to %1").arg(pngPath));
         return false;
     }
@@ -2246,6 +2321,18 @@ bool MainWindow::exportSlicesTo(const QString& dirPath)
 {
     if (dirPath.isEmpty()) {
         return false;
+    }
+    if (!m_docState.slicedPhase) {
+        if (m_session.sourceImage.isNull()) {
+            showStatusHint(QStringLiteral("Open an image before exporting slices."));
+            return false;
+        }
+        if (!Exporter::exportSingleUnslicedFrame(dirPath, m_session.sourceImage, true)) {
+            showStatusHint(QStringLiteral("Failed to export unsliced frame to %1").arg(dirPath));
+            return false;
+        }
+        showStatusHint(QStringLiteral("Exported 1 unsliced frame to %1").arg(dirPath));
+        return true;
     }
     if (!Exporter::exportIndividualSlices(dirPath, m_docState.chunks, true)) {
         showStatusHint(QStringLiteral("Failed to export individual slices to %1").arg(dirPath));
@@ -2264,7 +2351,8 @@ bool MainWindow::copyAssembledImageToClipboard()
         m_docState.markup,
         m_session.sourceImage,
         effectivePalette(),
-        Exporter::optionsFromConfig(m_config));
+        Exporter::optionsFromConfig(m_config),
+        !m_docState.slicedPhase);
     if (rendered.isNull()) {
         showStatusHint(QStringLiteral("Nothing to copy to clipboard."));
         return false;
@@ -2314,13 +2402,19 @@ QString MainWindow::saveRevision(const QString& name)
 {
     QString effectiveName = name.trimmed();
     if (effectiveName.isEmpty()) {
-        int manualCount = 0;
+        static const QRegularExpression revNameRe(QStringLiteral("^Rev\\s+(\\d+)$"));
+        int maxRevNum = 0;
         for (const LayoutRevision& rev : m_session.revisions) {
-            if (!rev.isAutoDraft) {
-                ++manualCount;
+            const QRegularExpressionMatch m = revNameRe.match(rev.name.trimmed());
+            if (m.hasMatch()) {
+                bool ok = false;
+                const int num = m.captured(1).toInt(&ok);
+                if (ok && num > maxRevNum) {
+                    maxRevNum = num;
+                }
             }
         }
-        effectiveName = QStringLiteral("Rev %1").arg(manualCount + 1);
+        effectiveName = QStringLiteral("Rev %1").arg(maxRevNum + 1);
     }
 
     if (m_session.viewedRevisionId.isEmpty()) {

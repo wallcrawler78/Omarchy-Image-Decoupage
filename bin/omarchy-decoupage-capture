@@ -224,9 +224,21 @@ capture_scroll() {
     local screenshot_dir="${OMARCHY_SCREENSHOT_DIR:-$HOME/Pictures/Screenshots}"
     local pictures_dir="${XDG_PICTURES_DIR:-$HOME/Pictures}"
 
+    local pre_clip_hash=""
+    if command -v wl-paste >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1; then
+        if wl-paste --list-types 2>/dev/null | grep -qx 'image/png'; then
+            pre_clip_hash="$(wl-paste -t image/png 2>/dev/null | sha256sum | awk '{print $1}' || true)"
+        fi
+    fi
+
     local scroll_ok=1
     if ! omarchy capture screenshot scroll save; then
         scroll_ok=0
+    fi
+
+    if [[ "$scroll_ok" -eq 0 ]]; then
+        rm -f "$marker"
+        exit 0
     fi
 
     local captured_png=""
@@ -246,20 +258,22 @@ capture_scroll() {
 
     if command -v wl-paste >/dev/null 2>&1; then
         if wl-paste --list-types 2>/dev/null | grep -qx 'image/png'; then
-            local tmp_png
+            local tmp_png post_clip_hash=""
             tmp_png="$(mktemp "${TMPDIR:-/tmp}/omarchy-decoupage-scroll-XXXXXX.png")"
-            if wl-paste -t image/png > "$tmp_png" && [[ -s "$tmp_png" ]]; then
-                launch_editor "$tmp_png"
-                schedule_temp_cleanup "$tmp_png"
-                return 0
+            if wl-paste -t image/png 2>/dev/null > "$tmp_png" && [[ -s "$tmp_png" ]]; then
+                if command -v sha256sum >/dev/null 2>&1; then
+                    post_clip_hash="$(sha256sum "$tmp_png" | awk '{print $1}' || true)"
+                fi
+                if [[ -z "$pre_clip_hash" || -z "$post_clip_hash" || "$post_clip_hash" != "$pre_clip_hash" ]]; then
+                    launch_editor "$tmp_png"
+                    schedule_temp_cleanup "$tmp_png"
+                    return 0
+                fi
             fi
             rm -f "$tmp_png"
         fi
     fi
 
-    if [[ "$scroll_ok" -eq 0 ]]; then
-        exit 0
-    fi
     die "scroll capture finished but no new PNG was found in '$screenshot_dir' or clipboard"
 }
 

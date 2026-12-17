@@ -62,7 +62,9 @@ int main(int argc, char* argv[])
                 &window,
                 QStringLiteral("Open Screenshot or Session"),
                 QDir::homePath(),
-                QStringLiteral("Images (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*)"));
+                QStringLiteral("Images & Sessions (*.png *.jpg *.jpeg *.webp *.bmp session.json);;"
+                               "Images (*.png *.jpg *.jpeg *.webp *.bmp);;"
+                               "Decoupage Sessions (session.json);;All Files (*)"));
             if (!path.isEmpty()) {
                 window.openImageFile(path);
             }

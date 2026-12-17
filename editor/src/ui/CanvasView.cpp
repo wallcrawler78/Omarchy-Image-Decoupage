@@ -678,10 +678,23 @@ void CanvasView::refreshHolesCache()
 void CanvasView::refreshBackdropCache()
 {
     const ThemePalette pal = currentPalette();
+    const QColor fallback = pal.surface;
     if (m_sourceImage && !m_sourceImage->isNull()) {
-        m_cachedBackdropColor = Exporter::samplePageBackdrop(*m_sourceImage, pal.surface);
+        const qint64 srcKey = m_sourceImage->cacheKey();
+        const QRgb fbRgba = fallback.rgba();
+        if (m_hasCachedBackdrop && m_cachedBackdropSourceKey == srcKey
+            && m_cachedBackdropFallbackRgba == fbRgba) {
+            return;
+        }
+        m_cachedBackdropColor = Exporter::samplePageBackdrop(*m_sourceImage, fallback);
+        m_cachedBackdropSourceKey = srcKey;
+        m_cachedBackdropFallbackRgba = fbRgba;
+        m_hasCachedBackdrop = true;
     } else {
-        m_cachedBackdropColor = pal.surface;
+        m_cachedBackdropColor = fallback;
+        m_cachedBackdropSourceKey = 0;
+        m_cachedBackdropFallbackRgba = fallback.rgba();
+        m_hasCachedBackdrop = false;
     }
 }
 
@@ -1151,7 +1164,13 @@ bool CanvasView::executeAction(ActionId action)
             }
         }
         after.chunks.setGhosted(m_selectedChunkIds, false);
-        after.chunks.applyPositions(res.newPositions);
+        if (!after.chunks.applyPositions(res.newPositions) || after.chunks.hasNonGhostOverlap()) {
+            for (int id : expanded) {
+                m_animator->triggerBlockedRecoil(id, Direction::Left);
+            }
+            emit statusHint(QStringLiteral("Cannot solidify ghost chunk here — slot overlaps."));
+            return true;
+        }
         commitChunkMutation(
             std::move(before), std::move(after), QStringLiteral("Solidify Ghost Chunk"));
         for (auto it = res.newPositions.constBegin(); it != res.newPositions.constEnd(); ++it) {
@@ -1779,7 +1798,7 @@ bool CanvasView::dropSliceAtPoint(CutOrientation ori, QPoint imgPt, bool snapToG
     }
 
     const QSize frame = sourceFrameSize();
-    if (!frame.isValid() || frame.isEmpty()) {
+    if (!frame.isValid() || frame.isEmpty() || !QRect(QPoint(0, 0), frame).contains(imgPt)) {
         return false;
     }
 
@@ -2888,6 +2907,14 @@ void CanvasView::keyReleaseEvent(QKeyEvent* event)
         update();
     }
     QWidget::keyReleaseEvent(event);
+}
+
+bool CanvasView::focusNextPrevChild(bool next)
+{
+    if (m_textEdit && m_textEdit->isVisible()) {
+        return QWidget::focusNextPrevChild(next);
+    }
+    return false;
 }
 
 void CanvasView::resizeEvent(QResizeEvent* event)

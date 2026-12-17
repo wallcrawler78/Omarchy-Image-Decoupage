@@ -273,6 +273,11 @@ void ProviderRegistry::cancelRefreshProbes()
 void ProviderRegistry::cancelTestProbe()
 {
     ++m_testGeneration;
+    if (m_testTimeout) {
+        m_testTimeout->stop();
+        m_testTimeout->deleteLater();
+        m_testTimeout = nullptr;
+    }
     ai_detail::stopProcessSafely(this, m_testProc);
     if (m_testReply) {
         QNetworkReply* r = m_testReply;
@@ -281,6 +286,11 @@ void ProviderRegistry::cancelTestProbe()
         r->abort();
         r->deleteLater();
     }
+}
+
+void ProviderRegistry::setTestTimeoutMsForTest(int ms)
+{
+    m_testTimeoutMs = std::max(10, ms);
 }
 
 void ProviderRegistry::refreshAsync(const AppConfig& cfg)
@@ -552,10 +562,30 @@ void ProviderRegistry::testProviderAsync(const AiProviderInfo& provider, const A
     }
 
     m_testProc = new QProcess(this);
+    m_testTimeout = new QTimer(this);
+    m_testTimeout->setSingleShot(true);
+    connect(m_testTimeout, &QTimer::timeout, this, [this, testGen, providerId, exeName]() {
+        if (testGen != m_testGeneration) {
+            return;
+        }
+        QTimer* t = m_testTimeout;
+        m_testTimeout = nullptr;
+        if (t) {
+            t->deleteLater();
+        }
+        ai_detail::stopProcessSafely(this, m_testProc);
+        emit providerTested(
+            providerId, false, QStringLiteral("Timed out checking '%1' CLI.").arg(exeName));
+    });
     connect(m_testProc, &QProcess::finished, this,
             [this, testGen, providerId, cfg](int exitCode, QProcess::ExitStatus exitStatus) {
                 if (testGen != m_testGeneration) {
                     return;
+                }
+                if (m_testTimeout) {
+                    m_testTimeout->stop();
+                    m_testTimeout->deleteLater();
+                    m_testTimeout = nullptr;
                 }
                 QProcess* proc = m_testProc;
                 m_testProc = nullptr;
@@ -577,6 +607,11 @@ void ProviderRegistry::testProviderAsync(const AiProviderInfo& provider, const A
                 if (testGen != m_testGeneration || err != QProcess::FailedToStart) {
                     return;
                 }
+                if (m_testTimeout) {
+                    m_testTimeout->stop();
+                    m_testTimeout->deleteLater();
+                    m_testTimeout = nullptr;
+                }
                 QProcess* proc = m_testProc;
                 m_testProc = nullptr;
                 if (proc) {
@@ -585,6 +620,7 @@ void ProviderRegistry::testProviderAsync(const AiProviderInfo& provider, const A
                 emit providerTested(providerId, false,
                                     QStringLiteral("Failed to launch CLI executable."));
             });
+    m_testTimeout->start(m_testTimeoutMs);
     m_testProc->start(exePath, {QStringLiteral("--version")});
 }
 
@@ -663,14 +699,18 @@ QVector<AiProviderInfo> ProviderRegistry::parseOmarchyAccountsJson(const QByteAr
             statusLabel = QStringLiteral("CLI executable not found");
         }
 
+        const bool isImplementedCli =
+            (providerId == QLatin1String("claude") || providerId == QLatin1String("codex")
+             || providerId == QLatin1String("agy"));
+
         AiProviderInfo info;
         info.id = providerId;
         info.displayName = displayName;
         info.kind = providerId;
         info.statusLabel = statusLabel;
         info.available = available;
-        info.supportsAutoSlice = true;
-        info.supportsSvgFill = true;
+        info.supportsAutoSlice = isImplementedCli;
+        info.supportsSvgFill = isImplementedCli;
         info.supportsRasterFill = (providerId == QLatin1String("agy"));
 
         if (providerId == QLatin1String("agy")) {

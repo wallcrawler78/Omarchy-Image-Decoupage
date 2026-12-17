@@ -50,6 +50,7 @@ private slots:
     void testSliceLineDragBackToOriginRestoresExactGraph();
     void testChunkDragAndRippleDragReleaseDoNotJumpBackwards();
     void testSliceEraserDoubleClickRemovesFullLineInSingleUndoStep();
+    void testPhase1OutOfBoundsClickDoesNotDropEdgeSlice();
 };
 
 void TestSpringAndCanvas::testSpringAnimatorSettlesAndRespectsZeroIntensity()
@@ -741,6 +742,47 @@ void TestSpringAndCanvas::testSliceEraserDoubleClickRemovesFullLineInSingleUndoS
     // One undo restores the entire H line (all 4 segments).
     undoStack.undo();
     QCOMPARE(state.sliceGraph.atomicSegments().size(), 4);
+}
+
+void TestSpringAndCanvas::testPhase1OutOfBoundsClickDoesNotDropEdgeSlice()
+{
+    const QSize imgSize(400, 300);
+    const QImage src = makeTestImage(imgSize);
+    DocumentState state;
+    state.sliceGraph = SliceGraph(imgSize);
+
+    QUndoStack undoStack;
+    OmarchyTheme theme;
+    AppConfig cfg;
+    KeybindManager keybinds;
+
+    CanvasView canvas;
+    canvas.resize(800, 600);
+    canvas.show();
+    canvas.bindState(&state, &undoStack, &src, &theme, &cfg, &keybinds);
+    canvas.zoom100();
+
+    canvas.setActiveTool(EditorTool::SliceH);
+    QTest::mouseClick(&canvas,
+                      Qt::LeftButton,
+                      Qt::NoModifier,
+                      canvas.canvasToWidget(QPointF(-20.0, 50.0)).toPoint());
+    QTest::mouseClick(&canvas,
+                      Qt::LeftButton,
+                      Qt::NoModifier,
+                      canvas.canvasToWidget(QPointF(440.0, 50.0)).toPoint());
+    QCOMPARE(state.sliceGraph.atomicSegments().size(), 0);
+
+    canvas.setActiveTool(EditorTool::SliceV);
+    QTest::mouseClick(&canvas,
+                      Qt::LeftButton,
+                      Qt::NoModifier,
+                      canvas.canvasToWidget(QPointF(150.0, -15.0)).toPoint());
+    QTest::mouseClick(&canvas,
+                      Qt::LeftButton,
+                      Qt::NoModifier,
+                      canvas.canvasToWidget(QPointF(150.0, 340.0)).toPoint());
+    QCOMPARE(state.sliceGraph.atomicSegments().size(), 0);
 }
 
 QTEST_MAIN(TestSpringAndCanvas)

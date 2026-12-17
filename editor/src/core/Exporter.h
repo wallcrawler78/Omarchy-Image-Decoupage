@@ -33,24 +33,31 @@ public:
     static QRect computeExportBounds(const ChunkModel& chunks,
                                      const MarkupModel& markup,
                                      QSize sourceSize,
-                                     const ExportOptions& opts);
+                                     const ExportOptions& opts,
+                                     bool includeUnslicedSource = false);
 
     static QImage renderAssembled(const ChunkModel& chunks,
                                   const MarkupModel& markup,
                                   const QImage& source,
                                   const ThemePalette& theme,
-                                  const ExportOptions& opts);
+                                  const ExportOptions& opts,
+                                  bool includeUnslicedSource = false);
 
     static bool exportAssembledPng(const QString& filePath,
                                    const ChunkModel& chunks,
                                    const MarkupModel& markup,
                                    const QImage& source,
                                    const ThemePalette& theme,
-                                   const ExportOptions& opts);
+                                   const ExportOptions& opts,
+                                   bool includeUnslicedSource = false);
 
     static bool exportIndividualSlices(const QString& folderDir,
                                        const ChunkModel& chunks,
                                        bool writeManifest = true);
+
+    static bool exportSingleUnslicedFrame(const QString& folderDir,
+                                          const QImage& source,
+                                          bool writeManifest = true);
 
     static QString generateLayoutSummary(const ChunkModel& chunks, const MarkupModel& markup);
 };

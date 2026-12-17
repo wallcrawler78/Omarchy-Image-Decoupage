@@ -173,6 +173,7 @@ private:
     void onChunkFillFailed(const QString& error);
 
     void showStatusHint(const QString& text);
+    void cancelPendingSessionWork();
     void closeActiveSessionAndReleaseLock(bool flushSave);
     void bindLoadedSession(SessionData loaded);
     QImage renderPreviewThumbnail() const;
@@ -213,6 +214,9 @@ private:
     QToolButton* m_copyNotesBtn = nullptr;
     QToolButton* m_exportBtn = nullptr;
     QMenu* m_exportMenu = nullptr;
+    QAction* m_exportQuickAction = nullptr;
+    QAction* m_exportAsAction = nullptr;
+    QAction* m_exportSlicesAction = nullptr;
     QToolButton* m_settingsBtn = nullptr;
 
     // Left split toolbar panels

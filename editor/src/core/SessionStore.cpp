@@ -270,10 +270,12 @@ bool SessionStore::saveSession(SessionData& session, const QImage& previewThumb)
         return false;
     }
 
-    // Save source image if present.
+    // Save source image if present and not yet persisted in this bundle.
     if (!session.sourceImage.isNull()) {
         const QString sourcePath = bundleDir.filePath(QStringLiteral("source.png"));
-        if (!writePngAtomically(sourcePath, session.sourceImage)) {
+        const QFileInfo sourceInfo(sourcePath);
+        if ((!sourceInfo.exists() || sourceInfo.size() == 0)
+            && !writePngAtomically(sourcePath, session.sourceImage)) {
             return false;
         }
     }
