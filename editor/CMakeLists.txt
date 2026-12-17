@@ -16,6 +16,10 @@ add_library(decoupage_core STATIC
     src/theme/OmarchyTheme.cpp
     src/theme/IconLoader.h
     src/theme/IconLoader.cpp
+    src/settings/AppConfig.h
+    src/settings/AppConfig.cpp
+    src/settings/KeybindManager.h
+    src/settings/KeybindManager.cpp
     assets/icons.qrc
 )
 
@@ -60,3 +64,4 @@ macro(add_decoupage_test name src)
 endmacro()
 
 add_decoupage_test(test_theme_and_icons tests/test_theme_and_icons.cpp)
+add_decoupage_test(test_config_and_keybinds tests/test_config_and_keybinds.cpp)
