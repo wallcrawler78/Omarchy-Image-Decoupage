@@ -34,6 +34,13 @@ add_library(decoupage_core STATIC
     src/settings/AppConfig.cpp
     src/settings/KeybindManager.h
     src/settings/KeybindManager.cpp
+    src/ai/AiHelpers.h
+    src/ai/ProviderRegistry.h
+    src/ai/ProviderRegistry.cpp
+    src/ai/AutoSlicerWorker.h
+    src/ai/AutoSlicerWorker.cpp
+    src/ai/ChunkFillWorker.h
+    src/ai/ChunkFillWorker.cpp
     assets/icons.qrc
 )
 
@@ -83,3 +90,4 @@ add_decoupage_test(test_slice_graph tests/test_slice_graph.cpp)
 add_decoupage_test(test_chunk_physics tests/test_chunk_physics.cpp)
 add_decoupage_test(test_markup_undo_export tests/test_markup_undo_export.cpp)
 add_decoupage_test(test_session_store tests/test_session_store.cpp)
+add_decoupage_test(test_ai_providers tests/test_ai_providers.cpp)
