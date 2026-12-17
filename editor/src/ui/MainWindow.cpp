@@ -809,8 +809,8 @@ QWidget* MainWindow::buildHeaderBar()
         formatRichToolTip(
             QStringLiteral("Capture Full Scrollable Page"),
             {},
-            QStringLiteral("Captures long web pages or scrollable documents beyond what fits on screen using Omarchy's stitcher: 1) Drag a box inside the scrollable page area (or click a window), 2) Scroll to your start position & click Auto ↓ (hands-free) or Scroll ↓ (manual) on the floating bar, 3) Click Done (or press Enter)."),
-            QStringLiteral("Drag inside the browser page content—excluding sticky tabs/toolbars—for cleaner stitching and clearly visible controls.")),
+            QStringLiteral("Captures long web pages or scrollable documents beyond what fits on screen using Omarchy's stitcher: 1) Drag a box inside the page (below the browser toolbar—avoid clicking a full-height window so Omarchy's status pill stays outside the capture), 2) Scroll to your start position & click Auto ↓ (hands-free) or Scroll ↓ (manual), 3) Click Done (or press Enter)."),
+            QStringLiteral("Leave ~80px of room above or below your dragged box so Omarchy's 'Auto-scrolling…' pill sits outside your screenshot.")),
         CaptureMode::Scroll);
     addHeaderCaptureBtn(
         QStringLiteral("CaptureRegionBtn"),
@@ -1636,8 +1636,8 @@ QFrame* MainWindow::buildWelcomeOverlay()
                   formatRichToolTip(
                       QStringLiteral("Capture Full Scrollable Page"),
                       {},
-                      QStringLiteral("Stitches long web pages or tall documents beyond your screen: 1) Drag inside the scrollable page area, 2) Scroll to your start position & click Auto ↓ (hands-free) or Scroll ↓ (manual), 3) Click Done (or press Enter)."),
-                      QStringLiteral("Drag inside page content (excluding browser tabs/toolbars) for cleanest stitching.")),
+                      QStringLiteral("Stitches long web pages or tall documents beyond your screen: 1) Drag inside the page below the browser toolbar (don't click a full-height window), 2) Scroll to start & click Auto ↓ (hands-free) or Scroll ↓ (manual), 3) Click Done (or press Enter)."),
+                      QStringLiteral("Leaving ~80px above or below your box keeps Omarchy's 'Auto-scrolling…' pill out of the screenshot.")),
                   [this]() { startInAppCapture(CaptureMode::Scroll); }, true);
     addWelcomeBtn(1, 1, QStringLiteral("capture-region"), QStringLiteral("Select Region"),
                   formatRichToolTip(
@@ -3510,9 +3510,10 @@ QDialog* MainWindow::createScrollCaptureGuideDialog(QCheckBox** outDontShowAgain
 
     addStepCard(
         QStringLiteral("1"),
-        QStringLiteral("Drag a box over the scrollable page area"),
-        QStringLiteral("Drag inside your browser or app viewport (excluding fixed tabs and toolbars) so the floating "
-                       "control bar stays easy to see and sticky headers don't repeat. You can also click a window."));
+        QStringLiteral("Drag a box inside the page (leave ~80px top or bottom margin)"),
+        QStringLiteral("Drag inside the scrollable content area—for example, starting <b>below your browser's tabs &amp; address bar</b>. "
+                       "Avoid clicking a full-height tiled window: leaving space above or below keeps Omarchy's floating "
+                       "<i>\"Auto-scrolling…\"</i> status pill <b>outside</b> the captured screenshot."));
     addStepCard(
         QStringLiteral("2"),
         QStringLiteral("Scroll into position, then pick Auto ↓ or Scroll ↓"),
@@ -3651,7 +3652,7 @@ QDialog* MainWindow::createHelpGuideDialog(QWidget* parent)
         "<h3 style='color:%1;'>Full Page (Scroll) Capture — 3 Steps</h3>"
         "<p style='color:%2;'>Used for tall web pages or scrollable panels that extend beyond your screen (powered by Omarchy's <code>omasnap</code>):</p>"
         "<ol>"
-        "<li><b>Drag over the scrollable content area</b> — dragging slightly inside the browser page (excluding fixed tabs/toolbars) keeps the floating overlay bar clearly visible and produces cleaner stitches. You can also click a window.</li>"
+        "<li><b>Drag inside the scrollable content area</b> — start below your browser's tabs/address bar and leave ~80px of space above or below the box (avoid clicking a full-height tiled window, otherwise Omarchy's <i>\"Auto-scrolling…\"</i> status pill has nowhere outside to sit and gets captured inside the image).</li>"
         "<li><b>Scroll into position &amp; pick a mode</b> — Once selected, the page inside your box goes live. Scroll to your starting point (usually the top), then click <b>Auto ↓</b> (hands-free auto-scroll to the bottom) or <b>Scroll ↓</b> (scroll manually with your mouse wheel).</li>"
         "<li><b>Click Done (or press Enter)</b> — Omarchy stitches the full page and Decoupage opens it automatically. Press <b>Esc</b> anytime to cancel.</li>"
         "</ol>"

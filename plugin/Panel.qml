@@ -42,7 +42,7 @@ Panel {
         { id: "fullscreen", mode: "fullscreen", label: "Fullscreen",         sub: "Active monitor",       icon: "fullscreen",
           tip: "Fullscreen: Immediately captures your entire focused display and opens it in Decoupage." },
         { id: "scroll",     mode: "scroll",     label: "Scroll (Long Page)", sub: "Drag → Auto ↓ → Done", icon: "scroll",
-          tip: "Full Page: 1) Drag inside the scrollable page area  2) Scroll to start & click Auto ↓ or Scroll ↓  3) Click Done (Enter)." },
+          tip: "Full Page: 1) Drag inside page below toolbar (leave ~80px margin so status pill stays outside)  2) Click Auto ↓ or Scroll ↓  3) Done (Enter)." },
         { id: "clipboard",  mode: "clipboard",  label: "From Clipboard",     sub: "Paste PNG",            icon: "clipboard",
           tip: "Clipboard: Opens the PNG image currently on your clipboard straight in Decoupage." },
         { id: "open",       mode: "open",       label: "Open Image...",      sub: "PNG / .decoupage",     icon: "open",
