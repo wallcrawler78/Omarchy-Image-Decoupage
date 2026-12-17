@@ -45,6 +45,10 @@ add_library(decoupage_core STATIC
     src/ui/SpringAnimator.cpp
     src/ui/CanvasView.h
     src/ui/CanvasView.cpp
+    src/ui/AiPromptPopup.h
+    src/ui/AiPromptPopup.cpp
+    src/ui/MainWindow.h
+    src/ui/MainWindow.cpp
     assets/icons.qrc
 )
 
@@ -96,3 +100,4 @@ add_decoupage_test(test_markup_undo_export tests/test_markup_undo_export.cpp)
 add_decoupage_test(test_session_store tests/test_session_store.cpp)
 add_decoupage_test(test_ai_providers tests/test_ai_providers.cpp)
 add_decoupage_test(test_spring_and_canvas tests/test_spring_and_canvas.cpp)
+add_decoupage_test(test_mainwindow_smoke tests/test_mainwindow_smoke.cpp)
