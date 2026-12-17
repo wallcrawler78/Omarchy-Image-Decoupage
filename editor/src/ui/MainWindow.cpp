@@ -807,10 +807,10 @@ QWidget* MainWindow::buildHeaderBar()
         QStringLiteral("capture-scroll"),
         QStringLiteral("Full Page"),
         formatRichToolTip(
-            QStringLiteral("Capture Full Scrollable Page"),
+            QStringLiteral("Capture Full Scrollable Page (Pill-Free)"),
             {},
-            QStringLiteral("Captures long web pages or scrollable documents beyond what fits on screen using Omarchy's stitcher: 1) Drag a box inside the page (below the browser toolbar—avoid clicking a full-height window so Omarchy's status pill stays outside the capture), 2) Scroll to your start position & click Auto ↓ (hands-free) or Scroll ↓ (manual), 3) Click Done (or press Enter)."),
-            QStringLiteral("Leave ~80px of room above or below your dragged box so Omarchy's 'Auto-scrolling…' pill sits outside your screenshot.")),
+            QStringLiteral("Captures tall web pages or scrollable panels beyond your screen with zero overlays or pills: 1) Click a window or drag over the page area, 2) Keep your mouse still while Decoupage auto-scrolls & stitches to the bottom, 3) Move your mouse anytime to stop early."),
+            QStringLiteral("Automatically deduplicates sticky headers/footers and excludes scrollbars. Press Esc during selection to cancel.")),
         CaptureMode::Scroll);
     addHeaderCaptureBtn(
         QStringLiteral("CaptureRegionBtn"),
@@ -1634,10 +1634,10 @@ QFrame* MainWindow::buildWelcomeOverlay()
                   [this]() { startInAppCapture(CaptureMode::Window); }, true);
     addWelcomeBtn(1, 0, QStringLiteral("capture-scroll"), QStringLiteral("Full Page (Scroll)"),
                   formatRichToolTip(
-                      QStringLiteral("Capture Full Scrollable Page"),
+                      QStringLiteral("Capture Full Scrollable Page (Pill-Free)"),
                       {},
-                      QStringLiteral("Stitches long web pages or tall documents beyond your screen: 1) Drag inside the page below the browser toolbar (don't click a full-height window), 2) Scroll to start & click Auto ↓ (hands-free) or Scroll ↓ (manual), 3) Click Done (or press Enter)."),
-                      QStringLiteral("Leaving ~80px above or below your box keeps Omarchy's 'Auto-scrolling…' pill out of the screenshot.")),
+                      QStringLiteral("Built-in pill-free scroll stitcher: 1) Click a window or drag over the scrollable page area, 2) Keep your mouse still while Decoupage smoothly auto-scrolls & stitches to the bottom, 3) Move your mouse anytime to stop early."),
+                      QStringLiteral("Works cleanly even on full-height tiled windows with zero overlays or duplicate sticky navbars.")),
                   [this]() { startInAppCapture(CaptureMode::Scroll); }, true);
     addWelcomeBtn(1, 1, QStringLiteral("capture-region"), QStringLiteral("Select Region"),
                   formatRichToolTip(
@@ -3471,7 +3471,7 @@ QDialog* MainWindow::createScrollCaptureGuideDialog(QCheckBox** outDontShowAgain
     titleLbl->setObjectName(QStringLiteral("WelcomeTitleLabel"));
     titleCol->addWidget(titleLbl);
     auto* subLbl = new QLabel(
-        QStringLiteral("Decoupage hides briefly and launches Omarchy's scroll stitcher (omasnap). Follow these 3 steps:"),
+        QStringLiteral("Decoupage hides completely and stitches the page natively—no overlays, cursors, or status pills ever appear in your screenshot:"),
         dlg);
     subLbl->setObjectName(QStringLiteral("MutedMiniLabel"));
     subLbl->setWordWrap(true);
@@ -3510,21 +3510,19 @@ QDialog* MainWindow::createScrollCaptureGuideDialog(QCheckBox** outDontShowAgain
 
     addStepCard(
         QStringLiteral("1"),
-        QStringLiteral("Drag a box inside the page (leave ~80px top or bottom margin)"),
-        QStringLiteral("Drag inside the scrollable content area—for example, starting <b>below your browser's tabs &amp; address bar</b>. "
-                       "Avoid clicking a full-height tiled window: leaving space above or below keeps Omarchy's floating "
-                       "<i>\"Auto-scrolling…\"</i> status pill <b>outside</b> the captured screenshot."));
+        QStringLiteral("Make sure the page is scrolled to where you want to start"),
+        QStringLiteral("Decoupage begins capturing from the page's current scroll position (usually the top) and "
+                       "scrolls smoothly downward from there."));
     addStepCard(
         QStringLiteral("2"),
-        QStringLiteral("Scroll into position, then pick Auto ↓ or Scroll ↓"),
-        QStringLiteral("Once selected, the page inside your box goes <b>live</b>. Scroll to your starting point "
-                       "(usually the top), then click <b>Auto ↓</b> on Omarchy's floating bar to auto-scroll to the bottom "
-                       "— or click <b>Scroll ↓</b> to scroll manually with your mouse wheel."));
+        QStringLiteral("Click a window — or drag a box over the scrollable pane"),
+        QStringLiteral("The selection overlay disappears completely before Frame 1 is grabbed, so <b>full-height tiled "
+                       "windows</b> and <b>dragged page regions</b> both capture 100% pill-free. Press <b>Esc</b> to cancel."));
     addStepCard(
         QStringLiteral("3"),
-        QStringLiteral("Click Done (or press Enter)"),
-        QStringLiteral("When the bottom is reached, click <b>Done</b> or press <b>Enter</b>. Decoupage automatically "
-                       "reopens with your full stitched page ready to slice. Press <b>Esc</b> anytime to cancel."));
+        QStringLiteral("Keep your mouse still while it auto-scrolls &amp; stitches"),
+        QStringLiteral("Decoupage automatically scrolls to the bottom, deduplicates sticky headers/footers, and reopens "
+                       "with your stitched full-page image. <b>Move your mouse anytime to stop early</b> (handy for infinite-scroll feeds)."));
 
     auto* dontShow = new QCheckBox(
         QStringLiteral("Don't show this guide before Full Page capture (you can re-enable it in Help · F1)"),
@@ -3649,12 +3647,12 @@ QDialog* MainWindow::createHelpGuideDialog(QWidget* parent)
         "<li><b>Region:</b> Drag any custom rectangle on screen.</li>"
         "<li><b>From Clipboard / Open:</b> Paste a PNG from your clipboard or open an existing image / <code>.decoupage</code> session.</li>"
         "</ul>"
-        "<h3 style='color:%1;'>Full Page (Scroll) Capture — 3 Steps</h3>"
-        "<p style='color:%2;'>Used for tall web pages or scrollable panels that extend beyond your screen (powered by Omarchy's <code>omasnap</code>):</p>"
+        "<h3 style='color:%1;'>Full Page (Scroll) Capture — Native &amp; Pill-Free</h3>"
+        "<p style='color:%2;'>Captures tall web pages or scrollable panes beyond your screen without any overlay or status pill ever appearing in your screenshot:</p>"
         "<ol>"
-        "<li><b>Drag inside the scrollable content area</b> — start below your browser's tabs/address bar and leave ~80px of space above or below the box (avoid clicking a full-height tiled window, otherwise Omarchy's <i>\"Auto-scrolling…\"</i> status pill has nowhere outside to sit and gets captured inside the image).</li>"
-        "<li><b>Scroll into position &amp; pick a mode</b> — Once selected, the page inside your box goes live. Scroll to your starting point (usually the top), then click <b>Auto ↓</b> (hands-free auto-scroll to the bottom) or <b>Scroll ↓</b> (scroll manually with your mouse wheel).</li>"
-        "<li><b>Click Done (or press Enter)</b> — Omarchy stitches the full page and Decoupage opens it automatically. Press <b>Esc</b> anytime to cancel.</li>"
+        "<li><b>Scroll your page to where you want to start</b> (usually the top).</li>"
+        "<li><b>Click any window or drag over the scrollable area</b> — the selection box disappears completely before Frame 1 is captured (press <b>Esc</b> to cancel).</li>"
+        "<li><b>Keep your mouse still while Decoupage auto-scrolls &amp; stitches</b> — sticky top navbars and footers are deduplicated automatically, and Decoupage reopens as soon as the bottom is reached. <b>Move your mouse anytime to stop early</b> on infinite-scroll feeds.</li>"
         "</ol>"
         "<h3 style='color:%1;'>Omarchy Bar Widget Shortcuts</h3>"
         "<ul>"

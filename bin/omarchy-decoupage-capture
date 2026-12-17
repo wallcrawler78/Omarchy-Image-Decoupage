@@ -17,7 +17,7 @@ Modes:
   region               Select a screen region (slurp + grim) and open in editor
   window               Pick a window via hyprctl + slurp (or active window) and open
   fullscreen           Capture the focused monitor (or full screen) and open
-  scroll               Run 'omarchy capture screenshot scroll save' and open result
+  scroll               Native pill-free scrolling full-page capture and stitch
   clipboard            Open image from the system clipboard (--clipboard)
   open                 Prompt with the editor file dialog (--open-dialog)
   settings             Open the editor Settings dialog (--settings)
@@ -219,80 +219,52 @@ capture_fullscreen() {
     deliver_captured_png "$tmp_png" 1
 }
 
-find_newest_png_since() {
-    local dir="$1"
-    local marker="$2"
-    [[ -d "$dir" ]] || return 0
-    find "$dir" -maxdepth 1 -type f -iname '*.png' -newer "$marker" -printf '%T@ %p\n' 2>/dev/null \
-        | sort -nr \
-        | head -n1 \
-        | cut -d' ' -f2- || true
-}
-
 capture_scroll() {
-    require_cmd omarchy
+    require_cmd slurp
+    require_cmd grim
 
-    local marker
-    marker="$(mktemp "${TMPDIR:-/tmp}/omarchy-decoupage-scroll-marker-XXXXXX")"
+    local editor_bin
+    editor_bin="$(find_editor_bin)"
 
-    local screenshot_dir="${OMARCHY_SCREENSHOT_DIR:-$HOME/Pictures/Screenshots}"
-    local pictures_dir="${XDG_PICTURES_DIR:-$HOME/Pictures}"
-
-    local pre_clip_hash=""
-    if command -v wl-paste >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1; then
-        if wl-paste --list-types 2>/dev/null | grep -qx 'image/png'; then
-            pre_clip_hash="$(wl-paste -t image/png 2>/dev/null | sha256sum | awk '{print $1}' || true)"
+    # Provide visible workspace windows as click targets while still allowing
+    # freeform drag selection (slurp without -r supports both).
+    local geom="" boxes=""
+    if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+        local active_ws
+        active_ws="$(hyprctl -j activeworkspace 2>/dev/null | jq -r '.id // empty' || true)"
+        if [[ -n "$active_ws" ]]; then
+            boxes="$(hyprctl -j clients 2>/dev/null | jq -r --argjson ws "$active_ws" '
+                .[] | select(.mapped == true and .hidden == false and .workspace.id == $ws and .size[0] > 0 and .size[1] > 0)
+                | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1]) \(.title // .class // "Window")"
+            ' || true)"
         fi
     fi
 
-    local scroll_ok=1
-    if ! omarchy capture screenshot scroll save; then
-        scroll_ok=0
+    if [[ -n "$boxes" ]]; then
+        if ! geom="$(printf '%s\n' "$boxes" | slurp)"; then
+            exit 0
+        fi
+    else
+        if ! geom="$(slurp)"; then
+            exit 0
+        fi
+    fi
+    [[ -n "$geom" ]] || exit 0
+
+    local tmp_png
+    tmp_png="$(mktemp "${TMPDIR:-/tmp}/omarchy-decoupage-scroll-XXXXXX.png")"
+
+    if ! "$editor_bin" --capture-scroll-geom "$geom" --capture-scroll-out "$tmp_png"; then
+        rm -f "$tmp_png"
+        die "native scroll capture failed for geometry '$geom'"
     fi
 
-    if [[ "$scroll_ok" -eq 0 ]]; then
-        rm -f "$marker"
+    if [[ ! -s "$tmp_png" ]]; then
+        rm -f "$tmp_png"
         exit 0
     fi
 
-    local captured_png=""
-    captured_png="$(find_newest_png_since "$screenshot_dir" "$marker")"
-    if [[ -z "$captured_png" && "$pictures_dir/Screenshots" != "$screenshot_dir" ]]; then
-        captured_png="$(find_newest_png_since "$pictures_dir/Screenshots" "$marker")"
-    fi
-    if [[ -z "$captured_png" && "$pictures_dir" != "$screenshot_dir" ]]; then
-        captured_png="$(find_newest_png_since "$pictures_dir" "$marker")"
-    fi
-    if [[ -z "$captured_png" && "$HOME/Screenshots" != "$screenshot_dir" ]]; then
-        captured_png="$(find_newest_png_since "$HOME/Screenshots" "$marker")"
-    fi
-    rm -f "$marker"
-
-    if [[ -n "$captured_png" && -f "$captured_png" ]]; then
-        deliver_captured_png "$captured_png" 0
-        return 0
-    fi
-
-    if command -v wl-paste >/dev/null 2>&1; then
-        if wl-paste --list-types 2>/dev/null | grep -qx 'image/png'; then
-            local tmp_png post_clip_hash=""
-            tmp_png="$(mktemp "${TMPDIR:-/tmp}/omarchy-decoupage-scroll-XXXXXX.png")"
-            if wl-paste -t image/png 2>/dev/null > "$tmp_png" && [[ -s "$tmp_png" ]]; then
-                if command -v sha256sum >/dev/null 2>&1; then
-                    post_clip_hash="$(sha256sum "$tmp_png" | awk '{print $1}' || true)"
-                fi
-                if [[ -z "$pre_clip_hash" || -z "$post_clip_hash" || "$post_clip_hash" != "$pre_clip_hash" ]]; then
-                    deliver_captured_png "$tmp_png" 1
-                    return 0
-                fi
-            fi
-            rm -f "$tmp_png"
-        fi
-    fi
-
-    # omasnap exits 0 when the user dismisses/cancels the overlay with Esc.
-    # Treat zero-output exit as a clean cancellation rather than a fatal error.
-    exit 0
+    deliver_captured_png "$tmp_png" 1
 }
 
 open_capture_menu() {

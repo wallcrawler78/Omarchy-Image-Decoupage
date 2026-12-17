@@ -1071,8 +1071,8 @@ void TestMainWindowSmoke::testRichTooltipsQuickGuideAndScrollCaptureGuide()
     QToolButton* aiFillBtn = win.actionButton(ActionId::AiFill);
     QVERIFY(scrollBtn && helpBtn && notesBtn && ghostBtn && cutModeBtn && aiFillBtn);
 
-    QVERIFY(scrollBtn->toolTip().contains(QStringLiteral("Auto")));
-    QVERIFY(scrollBtn->toolTip().contains(QStringLiteral("Done")));
+    QVERIFY(scrollBtn->toolTip().contains(QStringLiteral("Pill-Free")));
+    QVERIFY(scrollBtn->toolTip().contains(QStringLiteral("auto-scrolls")));
     QVERIFY(helpBtn->toolTip().contains(QStringLiteral("Quick Guide")));
     QVERIFY(notesBtn->toolTip().contains(QStringLiteral("Markdown")));
     QVERIFY(ghostBtn->toolTip().contains(QStringLiteral("overlap")));
@@ -1133,9 +1133,9 @@ void TestMainWindowSmoke::testRichTooltipsQuickGuideAndScrollCaptureGuide()
     for (QLabel* lbl : scrollGuide->findChildren<QLabel*>()) {
         allScrollText += lbl->text() + QLatin1Char('\n');
     }
-    QVERIFY(allScrollText.contains(QStringLiteral("Auto")));
-    QVERIFY(allScrollText.contains(QStringLiteral("Scroll")));
-    QVERIFY(allScrollText.contains(QStringLiteral("Done")));
+    QVERIFY(allScrollText.contains(QStringLiteral("pill-free")));
+    QVERIFY(allScrollText.contains(QStringLiteral("auto-scrolls")));
+    QVERIFY(allScrollText.contains(QStringLiteral("Move your mouse")));
 }
 
 QTEST_MAIN(TestMainWindowSmoke)
