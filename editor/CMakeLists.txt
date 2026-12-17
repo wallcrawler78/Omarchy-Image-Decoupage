@@ -41,6 +41,10 @@ add_library(decoupage_core STATIC
     src/ai/AutoSlicerWorker.cpp
     src/ai/ChunkFillWorker.h
     src/ai/ChunkFillWorker.cpp
+    src/ui/SpringAnimator.h
+    src/ui/SpringAnimator.cpp
+    src/ui/CanvasView.h
+    src/ui/CanvasView.cpp
     assets/icons.qrc
 )
 
@@ -91,3 +95,4 @@ add_decoupage_test(test_chunk_physics tests/test_chunk_physics.cpp)
 add_decoupage_test(test_markup_undo_export tests/test_markup_undo_export.cpp)
 add_decoupage_test(test_session_store tests/test_session_store.cpp)
 add_decoupage_test(test_ai_providers tests/test_ai_providers.cpp)
+add_decoupage_test(test_spring_and_canvas tests/test_spring_and_canvas.cpp)
