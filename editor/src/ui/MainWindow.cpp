@@ -36,6 +36,7 @@
 #include <QScrollArea>
 #include <QShortcut>
 #include <QSlider>
+#include <QStyle>
 #include <QStandardPaths>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -242,7 +243,8 @@ MainWindow::MainWindow(const StoragePaths& paths, QWidget* parent)
         syncActionEnablement();
     });
     connect(m_canvas, &CanvasView::documentMutated, this, &MainWindow::onDocumentMutated);
-    connect(m_canvas, &CanvasView::statusHint, this, &MainWindow::showStatusHint);
+    connect(m_canvas, &CanvasView::statusHint, this,
+            [this](const QString& hint) { showStatusHint(hint); });
     connect(m_canvas, &CanvasView::aiPromptRequested, this, &MainWindow::onAiPromptRequested);
     connect(m_canvas, &CanvasView::unhandledActionRequested, this, [this](ActionId action) {
         triggerAction(action);
@@ -799,7 +801,7 @@ QWidget* MainWindow::buildLeftToolbars()
     strokeRow->setContentsMargins(0, 0, 0, 0);
     strokeRow->setSpacing(6);
     auto* strokeLbl = new QLabel(QStringLiteral("Stroke"), m_markupCard);
-    strokeLbl->setObjectName(QStringLiteral("MutedMiniLabel"));
+    strokeLbl->setObjectName(QStringLiteral("FieldMiniLabel"));
     m_strokeSlider = new QSlider(Qt::Horizontal, m_markupCard);
     m_strokeSlider->setRange(1, 16);
     m_strokeSlider->setValue(3);
@@ -1120,7 +1122,42 @@ QWidget* MainWindow::buildRevisionsFooter()
         QStringLiteral("Ready · Tab toggles Chunks/Markup · Space+Drag pans canvas"),
         m_footerFrame);
     m_statusHintLabel->setObjectName(QStringLiteral("StatusHintLabel"));
+    m_statusHintLabel->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    m_statusHintLabel->setCursor(Qt::IBeamCursor);
+    m_statusHintLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     statusRow->addWidget(m_statusHintLabel, 1);
+
+    m_copyErrorBtn = new QToolButton(m_footerFrame);
+    m_copyErrorBtn->setObjectName(QStringLiteral("CopyErrorBtn"));
+    m_copyErrorBtn->setText(QStringLiteral("Copy Error"));
+    m_copyErrorBtn->setToolTip(QStringLiteral("Copy full error details to clipboard"));
+    m_copyErrorBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_copyErrorBtn->setIconSize(QSize(13, 13));
+    m_copyErrorBtn->setFixedHeight(22);
+    m_copyErrorBtn->setFocusPolicy(Qt::NoFocus);
+    m_copyErrorBtn->setCursor(Qt::PointingHandCursor);
+    m_copyErrorBtn->setVisible(false);
+    connect(m_copyErrorBtn, &QToolButton::clicked, this, [this]() {
+        const QString payload =
+            m_lastErrorCopyText.isEmpty() ? m_statusHintLabel->text() : m_lastErrorCopyText;
+        copyTextToClipboard(payload);
+        flashButtonLabel(m_copyErrorBtn, QStringLiteral("Copied!"), QStringLiteral("Copy Error"), 1400);
+    });
+    m_iconBindings.push_back({m_copyErrorBtn, QStringLiteral("copy"), 13, false});
+    statusRow->addWidget(m_copyErrorBtn);
+
+    m_dismissErrorBtn = new QToolButton(m_footerFrame);
+    m_dismissErrorBtn->setObjectName(QStringLiteral("DismissErrorBtn"));
+    m_dismissErrorBtn->setText(QStringLiteral("×"));
+    m_dismissErrorBtn->setToolTip(QStringLiteral("Dismiss error"));
+    m_dismissErrorBtn->setFixedSize(22, 22);
+    m_dismissErrorBtn->setFocusPolicy(Qt::NoFocus);
+    m_dismissErrorBtn->setCursor(Qt::PointingHandCursor);
+    m_dismissErrorBtn->setVisible(false);
+    connect(m_dismissErrorBtn, &QToolButton::clicked, this, [this]() {
+        showStatusHint(QStringLiteral("Ready · Tab toggles Chunks/Markup · Space+Drag pans canvas"));
+    });
+    statusRow->addWidget(m_dismissErrorBtn);
 
     auto makeZoomBtn = [&](ActionId act, const QString& icon, const QString& text) {
         auto* b = new QToolButton(m_footerFrame);
@@ -1281,6 +1318,28 @@ QLabel#MutedMiniLabel, QLabel#StatusHintLabel, QLabel#StagingEmptyLabel, QLabel#
     color: %7;
     font-size: 11px;
 }
+QLabel#FieldMiniLabel {
+    font-size: 11px;
+}
+QLabel#StatusHintLabel[error="true"] {
+    color: %9;
+    font-weight: 600;
+}
+QToolButton#CopyErrorBtn {
+    color: %9;
+    border: 1px solid %9;
+    border-radius: 5px;
+    padding: 1px 7px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QToolButton#DismissErrorBtn {
+    color: %7;
+    border: 1px solid %2;
+    border-radius: 5px;
+    padding: 0px;
+    font-weight: 700;
+}
 QLabel#EmptyCanvasBanner {
     background-color: %8;
     color: %7;
@@ -1323,7 +1382,8 @@ QScrollArea#LeftToolbarScroll QToolButton {
                     markupAccent.name(QColor::HexRgb),
                     pal.warning.name(QColor::HexRgb),
                     pal.foregroundMuted.name(QColor::HexRgb),
-                    pal.surface.name(QColor::HexRgb));
+                    pal.surface.name(QColor::HexRgb),
+                    pal.danger.name(QColor::HexRgb));
 
     setStyleSheet(qss);
 
@@ -1386,7 +1446,9 @@ void MainWindow::refreshAllIcons()
             continue;
         }
         QColor tint = fg;
-        if (binding.button == m_exportBtn
+        if (binding.button == m_copyErrorBtn) {
+            tint = pal.danger.isValid() ? pal.danger : fg;
+        } else if (binding.button == m_exportBtn
             || (binding.button == m_actionButtons.value(ActionId::ApplyCuts)
                 && binding.button->isEnabled())
             || (binding.button == m_chunksLayerBtn && binding.button->isChecked())
@@ -2022,7 +2084,13 @@ bool MainWindow::openImageFile(const QString& pngPath)
 
     SessionData next;
     next.sessionDir = sessionDir;
-    next.title = info.completeBaseName().isEmpty() ? QStringLiteral("Capture") : info.completeBaseName();
+    const QString rawBase = info.completeBaseName();
+    if (rawBase.isEmpty() || rawBase.startsWith(QStringLiteral("omarchy-decoupage-capture-"))) {
+        next.title = QStringLiteral("Capture %1")
+                         .arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm")));
+    } else {
+        next.title = rawBase;
+    }
     next.sourceImage = img;
     next.isManagedScratch = true;
     next.workingDraft = DocumentState{};
@@ -2307,13 +2375,17 @@ bool MainWindow::exportSingleImageTo(const QString& pngPath)
                                       pal,
                                       opts,
                                       !m_docState.slicedPhase)) {
-        showStatusHint(QStringLiteral("Failed to export PNG to %1").arg(pngPath));
+        showStatusHint(QStringLiteral("Failed to export PNG to %1").arg(pngPath), true);
         return false;
     }
     if (m_config.autoCopyOnExport) {
         copyAssembledImageToClipboard();
     }
-    showStatusHint(QStringLiteral("Exported PNG: %1").arg(pngPath));
+    flashButtonLabel(m_exportBtn, QStringLiteral("Saved!"), QStringLiteral("Export"));
+    showStatusHint(QStringLiteral("Saved PNG → %1%2")
+                       .arg(pngPath,
+                            m_config.autoCopyOnExport ? QStringLiteral(" (also copied to clipboard)")
+                                                      : QString()));
     return true;
 }
 
@@ -2377,6 +2449,7 @@ bool MainWindow::copyAssembledImageToClipboard()
                 proc->start(wlCopyExe, {QStringLiteral("--type"), QStringLiteral("image/png")});
                 if (proc->waitForStarted(250)) {
                     proc->write(pngBytes);
+                    proc->waitForBytesWritten(2000);
                     proc->closeWriteChannel();
                 } else {
                     proc->deleteLater();
@@ -2385,16 +2458,43 @@ bool MainWindow::copyAssembledImageToClipboard()
         }
     }
 
-    showStatusHint(QStringLiteral("Copied assembled PNG to clipboard."));
+    flashButtonLabel(m_copyImageBtn, QStringLiteral("Copied!"), QStringLiteral("Copy"));
+    showStatusHint(QStringLiteral("Copied assembled PNG to clipboard — ready to paste (Ctrl+V)."));
     return true;
+}
+
+void MainWindow::copyTextToClipboard(const QString& text) const
+{
+    if (QClipboard* cb = QGuiApplication::clipboard()) {
+        cb->setText(text);
+    }
+
+    const bool isWayland = !qEnvironmentVariable("WAYLAND_DISPLAY").isEmpty()
+        || QGuiApplication::platformName().contains(QLatin1String("wayland"), Qt::CaseInsensitive);
+    if (!isHeadlessOffscreen() && isWayland) {
+        const QString wlCopyExe = QStandardPaths::findExecutable(QStringLiteral("wl-copy"));
+        if (!wlCopyExe.isEmpty()) {
+            auto* proc = new QProcess(nullptr);
+            connect(proc, &QProcess::finished, proc, &QObject::deleteLater);
+            connect(proc, &QProcess::errorOccurred, proc,
+                    [proc](QProcess::ProcessError) { proc->deleteLater(); });
+            proc->start(wlCopyExe, {QStringLiteral("--type"), QStringLiteral("text/plain")});
+            if (proc->waitForStarted(250)) {
+                proc->write(text.toUtf8());
+                proc->waitForBytesWritten(1500);
+                proc->closeWriteChannel();
+            } else {
+                proc->deleteLater();
+            }
+        }
+    }
 }
 
 void MainWindow::copyNotesToClipboard()
 {
     const QString notes = Exporter::generateLayoutSummary(m_docState.chunks, m_docState.markup);
-    if (QClipboard* cb = QGuiApplication::clipboard()) {
-        cb->setText(notes);
-    }
+    copyTextToClipboard(notes);
+    flashButtonLabel(m_copyNotesBtn, QStringLiteral("Copied!"), QStringLiteral("Notes"));
     showStatusHint(QStringLiteral("Copied Layout Notes summary to clipboard."));
 }
 
@@ -2854,7 +2954,8 @@ void MainWindow::onAutoSlicerFinished(const AutoSliceProposal& proposal)
 void MainWindow::onAutoSlicerFailed(const QString& error)
 {
     m_canvas->setAiBusyRect(std::nullopt);
-    showStatusHint(QStringLiteral("AI Auto-Slice failed: %1").arg(error));
+    const QString full = QStringLiteral("AI Auto-Slice failed: %1").arg(error);
+    showStatusHint(full, true, full);
 }
 
 void MainWindow::onAiPromptRequested(int targetChunkId,
@@ -3012,13 +3113,67 @@ void MainWindow::onChunkFillFinished(const ChunkFillResult& result)
 void MainWindow::onChunkFillFailed(const QString& error)
 {
     m_canvas->setAiBusyRect(std::nullopt);
-    showStatusHint(QStringLiteral("AI Fill failed: %1").arg(error));
+    const QString rawFull = QStringLiteral("AI Fill failed: %1").arg(error);
+    QString display = rawFull;
+    const bool isGeminiFreeQuota =
+        error.contains(QLatin1String("429"))
+        && (error.contains(QLatin1String("free_tier"), Qt::CaseInsensitive)
+            || error.contains(QLatin1String("limit: 0"), Qt::CaseInsensitive)
+            || error.contains(QLatin1String("quota"), Qt::CaseInsensitive));
+    if (isGeminiFreeQuota) {
+        display = QStringLiteral(
+                      "Gemini free-tier quota is 0 for this model — switch provider to Antigravity (agy), "
+                      "Claude, or Codex in the AI popup or Settings (Ctrl+,). (%1)")
+                      .arg(error);
+    }
+    showStatusHint(display, true, rawFull);
 }
 
-void MainWindow::showStatusHint(const QString& text)
+void MainWindow::reportErrorStatusForTest(const QString& rawError)
 {
+    onChunkFillFailed(rawError);
+}
+
+void MainWindow::flashButtonLabel(QToolButton* btn,
+                                  const QString& flashText,
+                                  const QString& restoreText,
+                                  int durationMs)
+{
+    if (!btn) {
+        return;
+    }
+    btn->setText(flashText);
+    const int seq = btn->property("flashSeq").toInt() + 1;
+    btn->setProperty("flashSeq", seq);
+    QTimer::singleShot(durationMs, btn, [btn, restoreText, seq]() {
+        if (btn && btn->property("flashSeq").toInt() == seq) {
+            btn->setText(restoreText);
+        }
+    });
+}
+
+void MainWindow::showStatusHint(const QString& text, bool isError, const QString& fullCopyText)
+{
+    m_statusIsError = isError;
+    m_lastErrorCopyText = isError ? (fullCopyText.isEmpty() ? text : fullCopyText) : QString();
+
     if (m_statusHintLabel) {
-        m_statusHintLabel->setText(text);
+        QString compact = text;
+        compact.replace(QLatin1String("\r\n"), QLatin1String(" "));
+        compact.replace(QLatin1Char('\n'), QLatin1String(" · "));
+        compact.replace(QLatin1Char('\r'), QLatin1String(" "));
+        compact = compact.simplified();
+        m_statusHintLabel->setText(compact);
+        m_statusHintLabel->setToolTip(isError ? m_lastErrorCopyText : compact);
+        m_statusHintLabel->setProperty("error", isError);
+        m_statusHintLabel->style()->unpolish(m_statusHintLabel);
+        m_statusHintLabel->style()->polish(m_statusHintLabel);
+    }
+    if (m_copyErrorBtn) {
+        m_copyErrorBtn->setVisible(isError);
+    }
+    if (m_dismissErrorBtn) {
+        m_dismissErrorBtn->setVisible(isError);
     }
 }
 

@@ -102,6 +102,7 @@ public:
     QPushButton* saveRevisionButton() const { return m_saveRevisionBtn; }
     QToolButton* exportButton() const { return m_exportBtn; }
     QSlider* opacitySlider() const { return m_opacitySlider; }
+    void reportErrorStatusForTest(const QString& rawError);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -172,7 +173,12 @@ private:
     void onChunkFillFinished(const ChunkFillResult& result);
     void onChunkFillFailed(const QString& error);
 
-    void showStatusHint(const QString& text);
+    void showStatusHint(const QString& text, bool isError = false, const QString& fullCopyText = {});
+    void flashButtonLabel(QToolButton* btn,
+                          const QString& flashText,
+                          const QString& restoreText,
+                          int durationMs = 1800);
+    void copyTextToClipboard(const QString& text) const;
     void cancelPendingSessionWork();
     void closeActiveSessionAndReleaseLock(bool flushSave);
     void bindLoadedSession(SessionData loaded);
@@ -267,6 +273,10 @@ private:
     QMap<QString, QToolButton*> m_revisionButtons;
     QPushButton* m_saveRevisionBtn = nullptr;
     QLabel* m_statusHintLabel = nullptr;
+    QToolButton* m_copyErrorBtn = nullptr;
+    QToolButton* m_dismissErrorBtn = nullptr;
+    QString m_lastErrorCopyText;
+    bool m_statusIsError = false;
     QLabel* m_zoomLabel = nullptr;
 
     QVector<IconBinding> m_iconBindings;

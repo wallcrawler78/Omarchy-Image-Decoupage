@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPainter>
@@ -82,6 +83,7 @@ private slots:
     void testPhase1ExportClipboardThumbnailAndSingleUnslicedSlices();
     void testTabLayerToggleFocusAndLeftDockLayout();
     void testSaveSessionAsLockSafetySameDirReopenRevisionNamingAndSessionJsonOpen();
+    void testErrorStatusSelectableCopyButtonExportFlashAndFriendlyTitle();
 };
 
 void TestMainWindowSmoke::testOpenImageSliceApplyStageAndRevisionFlow()
@@ -887,6 +889,71 @@ void TestMainWindowSmoke::testSaveSessionAsLockSafetySameDirReopenRevisionNaming
     QVERIFY(win.openImageFile(QDir(savedAsDir).filePath(QStringLiteral("session.json"))));
     QCOMPARE(QDir::cleanPath(win.session().sessionDir), QDir::cleanPath(savedAsDir));
     QCOMPARE(win.session().revisions.size(), 2);
+}
+
+void TestMainWindowSmoke::testErrorStatusSelectableCopyButtonExportFlashAndFriendlyTitle()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString capturePath = tmp.filePath(QStringLiteral("omarchy-decoupage-capture-HsnNm4.png"));
+    QVERIFY(makeTestQuadrantImage(QSize(240, 180)).save(capturePath, "PNG"));
+
+    MainWindow win(makeIsolatedPaths(tmp));
+    win.config().defaultExportDir = tmp.filePath(QStringLiteral("exports"));
+    win.resize(1280, 820);
+    win.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+    // Friendly title for mktemp capture files instead of raw random suffix.
+    QVERIFY(win.openImageFile(capturePath));
+    QVERIFY2(win.session().title.startsWith(QStringLiteral("Capture ")),
+             qPrintable(win.session().title));
+
+    // Status label must allow mouse/keyboard text selection, and Copy Error button appears on errors.
+    auto* statusLbl = win.findChild<QLabel*>(QStringLiteral("StatusHintLabel"));
+    auto* copyErrBtn = win.findChild<QToolButton*>(QStringLiteral("CopyErrorBtn"));
+    auto* dismissErrBtn = win.findChild<QToolButton*>(QStringLiteral("DismissErrorBtn"));
+    QVERIFY(statusLbl != nullptr);
+    QVERIFY(copyErrBtn != nullptr);
+    QVERIFY(dismissErrBtn != nullptr);
+    QVERIFY(statusLbl->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
+    QVERIFY(copyErrBtn->isHidden());
+
+    const QString rawQuotaErr = QStringLiteral(
+        "HTTP 429: You exceeded your current quota.\n"
+        "* Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-nano-banana-3");
+    win.reportErrorStatusForTest(rawQuotaErr);
+
+    QVERIFY(!copyErrBtn->isHidden());
+    QVERIFY(!dismissErrBtn->isHidden());
+    // Status label stays compact (no embedded newlines inflating the footer bar).
+    QVERIFY(!statusLbl->text().contains(QLatin1Char('\n')));
+    QVERIFY(statusLbl->text().contains(QStringLiteral("Antigravity (agy)")));
+
+    // Clicking Copy Error copies full raw error (with original newlines/details) to clipboard.
+    QTest::mouseClick(copyErrBtn, Qt::LeftButton);
+    QVERIFY(QGuiApplication::clipboard()->text().contains(QStringLiteral("HTTP 429")));
+    QVERIFY(QGuiApplication::clipboard()->text().contains(QStringLiteral("gemini-nano-banana-3")));
+
+    // Dismissing hides error controls and clears error styling.
+    QTest::mouseClick(dismissErrBtn, Qt::LeftButton);
+    QVERIFY(copyErrBtn->isHidden());
+    QVERIFY(dismissErrBtn->isHidden());
+
+    // Quick Export & Copy Image show immediate visual button flash feedback.
+    auto* exportBtn = win.findChild<QToolButton*>(QStringLiteral("ExportSplitBtn"));
+    auto* copyBtn = win.findChild<QToolButton*>(QStringLiteral("CopyImageBtn"));
+    QVERIFY(exportBtn != nullptr);
+    QVERIFY(copyBtn != nullptr);
+
+    const QString exported = win.quickExportToDefaultFolder();
+    QVERIFY(!exported.isEmpty());
+    QVERIFY(QFileInfo::exists(exported));
+    QVERIFY2(exportBtn->text().contains(QStringLiteral("Saved")), qPrintable(exportBtn->text()));
+
+    QVERIFY(win.copyAssembledImageToClipboard());
+    QVERIFY2(copyBtn->text().contains(QStringLiteral("Copied")), qPrintable(copyBtn->text()));
 }
 
 QTEST_MAIN(TestMainWindowSmoke)
