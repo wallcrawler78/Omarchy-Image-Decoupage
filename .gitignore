@@ -1,0 +1,6 @@
+editor/build/
+.superpowers/
+.worktrees/
+*.swp
+*.swo
+*~
