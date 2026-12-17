@@ -32,6 +32,7 @@
         <file alias="markup-eraser.svg">icons/markup-eraser.svg</file>
         <file alias="settings-cog.svg">icons/settings-cog.svg</file>
         <file alias="help-guide.svg">icons/help-guide.svg</file>
+        <file alias="close-window.svg">icons/close-window.svg</file>
         <file alias="revisions.svg">icons/revisions.svg</file>
         <file alias="copy.svg">icons/copy.svg</file>
         <file alias="copy-notes.svg">icons/copy-notes.svg</file>

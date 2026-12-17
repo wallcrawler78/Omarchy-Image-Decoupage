@@ -1,0 +1,30 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Omarchy Image Decoupage
+GenericName=Screenshot Slicer & Markup Studio
+Comment=Slice screenshots into magnetic puzzle-piece chunks, rearrange layouts, mark up, and paste straight into AI coding agents.
+Exec=omarchy-decoupage %F
+Icon=omarchy-decoupage
+Terminal=false
+Categories=Graphics;Utility;2DGraphics;
+Keywords=screenshot;slice;markup;decoupage;omarchy;capture;scroll;
+StartupNotify=true
+StartupWMClass=omarchy-decoupage
+Actions=CaptureRegion;CaptureScroll;CaptureWindow;CaptureFullscreen;
+
+[Desktop Action CaptureRegion]
+Name=Capture Region
+Exec=omarchy-decoupage-capture region
+
+[Desktop Action CaptureScroll]
+Name=Capture Full Page (Scroll)
+Exec=omarchy-decoupage-capture scroll
+
+[Desktop Action CaptureWindow]
+Name=Capture Window
+Exec=omarchy-decoupage-capture window
+
+[Desktop Action CaptureFullscreen]
+Name=Capture Whole Screen
+Exec=omarchy-decoupage-capture fullscreen

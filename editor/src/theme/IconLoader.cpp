@@ -59,6 +59,7 @@ QStringList IconLoader::allIconNames()
         QStringLiteral("markup-eraser"),
         QStringLiteral("settings-cog"),
         QStringLiteral("help-guide"),
+        QStringLiteral("close-window"),
         QStringLiteral("revisions"),
         QStringLiteral("copy"),
         QStringLiteral("copy-notes"),

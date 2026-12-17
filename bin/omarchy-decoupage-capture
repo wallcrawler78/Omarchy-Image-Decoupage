@@ -20,6 +20,7 @@ Modes:
   scroll               Native pill-free scrolling full-page capture and stitch
   clipboard            Open image from the system clipboard (--clipboard)
   open                 Prompt with the editor file dialog (--open-dialog)
+  editor               Launch the editor window directly (Welcome screen)
   settings             Open the editor Settings dialog (--settings)
   session <dir>        Open an existing .decoupage session directory
   -h, --help           Show this help message
@@ -353,6 +354,9 @@ dispatch_mode() {
             ;;
         open)
             launch_editor --open-dialog
+            ;;
+        editor)
+            launch_editor
             ;;
         settings)
             launch_editor --settings

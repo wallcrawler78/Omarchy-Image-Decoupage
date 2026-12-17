@@ -71,6 +71,7 @@ int main(int argc, char* argv[])
     app.setApplicationDisplayName(QStringLiteral("Omarchy Image Decoupage"));
     app.setOrganizationName(QStringLiteral("omarchy"));
     app.setApplicationVersion(QStringLiteral("0.1.0"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("omarchy-decoupage"));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(

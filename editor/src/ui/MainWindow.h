@@ -69,6 +69,8 @@ public:
     bool exportSingleImageTo(const QString& pngPath);
     bool exportSlicesTo(const QString& dirPath);
     bool copyAssembledImageToClipboard();
+    bool copyImageAndClose();
+    bool quickExportAndClose();
     void copyNotesToClipboard();
 
     bool triggerAction(ActionId action);
@@ -111,6 +113,7 @@ public:
     QPushButton* saveRevisionButton() const { return m_saveRevisionBtn; }
     QToolButton* exportButton() const { return m_exportBtn; }
     QToolButton* helpButton() const { return m_helpBtn; }
+    QToolButton* closeButton() const { return m_closeBtn; }
     QSlider* opacitySlider() const { return m_opacitySlider; }
     void reportErrorStatusForTest(const QString& rawError);
 
@@ -231,14 +234,18 @@ private:
     QToolButton* m_undoBtn = nullptr;
     QToolButton* m_redoBtn = nullptr;
     QToolButton* m_copyImageBtn = nullptr;
+    QMenu* m_copyMenu = nullptr;
+    QAction* m_copyAndCloseAction = nullptr;
     QToolButton* m_copyNotesBtn = nullptr;
     QToolButton* m_exportBtn = nullptr;
     QMenu* m_exportMenu = nullptr;
     QAction* m_exportQuickAction = nullptr;
+    QAction* m_exportQuickAndCloseAction = nullptr;
     QAction* m_exportAsAction = nullptr;
     QAction* m_exportSlicesAction = nullptr;
     QToolButton* m_helpBtn = nullptr;
     QToolButton* m_settingsBtn = nullptr;
+    QToolButton* m_closeBtn = nullptr;
 
     // Left split toolbar panels
     QScrollArea* m_leftScroll = nullptr;

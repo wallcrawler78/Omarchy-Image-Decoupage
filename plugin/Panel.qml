@@ -421,49 +421,68 @@ Panel {
                         width: parent.width
                         spacing: Style.space(10)
 
-                        BorderSurface {
-                            Layout.preferredWidth: Style.space(32)
-                            Layout.preferredHeight: Style.space(32)
-                            color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.14)
-                            borderSpec: Border.controlSpec("normal", root.foreground, root.accentColor)
-                            radius: Style.cornerRadius
-
-                            Image {
-                                anchors.centerIn: parent
-                                width: Style.space(18)
-                                height: Style.space(18)
-                                sourceSize.width: Math.round(Style.space(36))
-                                sourceSize.height: Math.round(Style.space(36))
-                                mipmap: true
-                                source: root.svgIconUri("decoupage", root.foreground, root.accentColor)
-                            }
-                        }
-
-                        Column {
+                        Item {
                             Layout.fillWidth: true
-                            spacing: Style.space(1)
+                            implicitHeight: heroBrandRow.implicitHeight
 
-                            Text {
-                                textFormat: Text.PlainText
-                                text: "Image Decoupage"
-                                color: root.foreground
-                                font.family: root.fontFamily
-                                font.pixelSize: Style.font.subtitle
-                                font.bold: true
-                                width: parent.width
-                                elide: Text.ElideRight
+                            MouseArea {
+                                id: heroMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.launchCapture(["editor"])
                             }
 
-                            Text {
-                                textFormat: Text.PlainText
-                                text: "SLICE · SNAP · MARKUP · AI FILL"
-                                color: root.dim
-                                font.family: root.fontFamily
-                                font.pixelSize: Style.font.caption
-                                font.bold: true
-                                font.letterSpacing: 1.0
-                                width: parent.width
-                                elide: Text.ElideRight
+                            RowLayout {
+                                id: heroBrandRow
+                                anchors.fill: parent
+                                spacing: Style.space(10)
+
+                                BorderSurface {
+                                    Layout.preferredWidth: Style.space(32)
+                                    Layout.preferredHeight: Style.space(32)
+                                    color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, heroMouse.containsMouse ? 0.24 : 0.14)
+                                    borderSpec: Border.controlSpec("normal", root.foreground, root.accentColor)
+                                    radius: Style.cornerRadius
+
+                                    Image {
+                                        anchors.centerIn: parent
+                                        width: Style.space(18)
+                                        height: Style.space(18)
+                                        sourceSize.width: Math.round(Style.space(36))
+                                        sourceSize.height: Math.round(Style.space(36))
+                                        mipmap: true
+                                        source: root.svgIconUri("decoupage", heroMouse.containsMouse ? root.accentColor : root.foreground, root.accentColor)
+                                    }
+                                }
+
+                                Column {
+                                    Layout.fillWidth: true
+                                    spacing: Style.space(1)
+
+                                    Text {
+                                        textFormat: Text.PlainText
+                                        text: "Image Decoupage"
+                                        color: heroMouse.containsMouse ? root.accentColor : root.foreground
+                                        font.family: root.fontFamily
+                                        font.pixelSize: Style.font.subtitle
+                                        font.bold: true
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Text {
+                                        textFormat: Text.PlainText
+                                        text: heroMouse.containsMouse ? "CLICK TO OPEN EDITOR" : "SLICE · SNAP · MARKUP · AI FILL"
+                                        color: root.dim
+                                        font.family: root.fontFamily
+                                        font.pixelSize: Style.font.caption
+                                        font.bold: true
+                                        font.letterSpacing: 1.0
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                    }
+                                }
                             }
                         }
 

@@ -90,6 +90,7 @@ private slots:
     void testErrorStatusSelectableCopyButtonExportFlashAndFriendlyTitle();
     void testInAppCaptureButtonsAndHelperRoundTrip();
     void testRichTooltipsQuickGuideAndScrollCaptureGuide();
+    void testCloseButtonCopyAndCloseAndSessionFlush();
 };
 
 void TestMainWindowSmoke::testOpenImageSliceApplyStageAndRevisionFlow()
@@ -1136,6 +1137,70 @@ void TestMainWindowSmoke::testRichTooltipsQuickGuideAndScrollCaptureGuide()
     QVERIFY(allScrollText.contains(QStringLiteral("pill-free")));
     QVERIFY(allScrollText.contains(QStringLiteral("auto-scrolls")));
     QVERIFY(allScrollText.contains(QStringLiteral("Move your mouse")));
+}
+
+void TestMainWindowSmoke::testCloseButtonCopyAndCloseAndSessionFlush()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString pngPath = tmp.filePath(QStringLiteral("close_flow.png"));
+    QVERIFY(makeTestQuadrantImage(QSize(220, 150)).save(pngPath, "PNG"));
+
+    const StoragePaths paths = makeIsolatedPaths(tmp);
+    const QString exportDir = tmp.filePath(QStringLiteral("close_exports"));
+
+    // 1. Clicking top-right Close button flushes session and releases .lock cleanly.
+    QString sessionDir1;
+    {
+        MainWindow win(paths);
+        win.resize(1280, 820);
+        win.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&win));
+        QVERIFY(win.openImageFile(pngPath));
+        sessionDir1 = win.session().sessionDir;
+        QVERIFY(!sessionDir1.isEmpty());
+        QVERIFY(QFileInfo::exists(QDir(sessionDir1).filePath(QStringLiteral(".lock"))));
+
+        QToolButton* closeBtn = win.closeButton();
+        QVERIFY(closeBtn != nullptr);
+        QVERIFY(closeBtn->toolTip().contains(QStringLiteral("Ctrl+Q")));
+        QTest::mouseClick(closeBtn, Qt::LeftButton);
+        QVERIFY(!win.isVisible());
+        QVERIFY(!QFileInfo::exists(QDir(sessionDir1).filePath(QStringLiteral(".lock"))));
+        QVERIFY(QFileInfo::exists(QDir(sessionDir1).filePath(QStringLiteral("session.json"))));
+    }
+
+    // 2. Copy & Close copies the assembled image to clipboard and closes cleanly.
+    {
+        MainWindow win(paths);
+        win.resize(1280, 820);
+        win.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&win));
+        QVERIFY(win.openSessionDir(sessionDir1));
+
+        QGuiApplication::clipboard()->clear();
+        QVERIFY(win.copyImageAndClose());
+        QVERIFY(!win.isVisible());
+        QVERIFY(!QGuiApplication::clipboard()->image().isNull());
+        QVERIFY(!QFileInfo::exists(QDir(sessionDir1).filePath(QStringLiteral(".lock"))));
+    }
+
+    // 3. Quick Save & Close saves PNG to default export folder and closes cleanly.
+    {
+        MainWindow win(paths);
+        win.config().defaultExportDir = exportDir;
+        win.resize(1280, 820);
+        win.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&win));
+        QVERIFY(win.openSessionDir(sessionDir1));
+
+        QVERIFY(win.quickExportAndClose());
+        QVERIFY(!win.isVisible());
+        const QStringList saved = QDir(exportDir).entryList({QStringLiteral("*.png")}, QDir::Files);
+        QCOMPARE(saved.size(), 1);
+        QVERIFY(!QFileInfo::exists(QDir(sessionDir1).filePath(QStringLiteral(".lock"))));
+    }
 }
 
 QTEST_MAIN(TestMainWindowSmoke)

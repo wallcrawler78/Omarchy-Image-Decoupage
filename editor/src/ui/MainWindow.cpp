@@ -322,7 +322,7 @@ ActionHelpText actionHelpSpec(ActionId action, bool stopCutMode)
                 {}};
     case ActionId::CopyImage:
         return {QStringLiteral("Copy the assembled screenshot (chunks + markup) as a single PNG straight to your clipboard."),
-                QStringLiteral("Paste directly into your AI coding agent or chat window.")};
+                QStringLiteral("Click the small dropdown arrow (or press Ctrl+Shift+C) for Copy PNG & Close so you can paste straight into your coding agent.")};
     case ActionId::QuickExport:
         return {QStringLiteral("Save the assembled PNG straight to your default export folder (no dialog needed)."),
                 QStringLiteral("Click the small dropdown arrow beside Export for Save As… or Export Individual Slices…")};
@@ -633,8 +633,8 @@ QWidget* MainWindow::buildHeaderBar()
     m_headerFrame->setFixedHeight(48);
 
     auto* layout = new QHBoxLayout(m_headerFrame);
-    layout->setContentsMargins(10, 5, 10, 5);
-    layout->setSpacing(8);
+    layout->setContentsMargins(8, 5, 8, 5);
+    layout->setSpacing(5);
 
     // Prominent Segmented Active Layer Pill
     m_layerPillFrame = new QFrame(m_headerFrame);
@@ -696,8 +696,8 @@ QWidget* MainWindow::buildHeaderBar()
     // Session title + dirty dot + Recent / Open menu + Save button
     m_sessionTitleLabel = new QLabel(QStringLiteral("No Image Open"), m_headerFrame);
     m_sessionTitleLabel->setObjectName(QStringLiteral("SessionTitleLabel"));
-    m_sessionTitleLabel->setMinimumWidth(64);
-    m_sessionTitleLabel->setMaximumWidth(175);
+    m_sessionTitleLabel->setMinimumWidth(48);
+    m_sessionTitleLabel->setMaximumWidth(135);
     layout->addWidget(m_sessionTitleLabel);
 
     m_dirtyDotLabel = new QLabel(QStringLiteral("●"), m_headerFrame);
@@ -827,13 +827,29 @@ QWidget* MainWindow::buildHeaderBar()
 
     layout->addStretch(1);
 
-    // Copy Image, Copy Notes, Export Split Button, Settings Cog
+    // Copy Image (with Copy & Close menu), Copy Notes, Export Split Button, Help, Settings Cog, Close
     m_copyImageBtn = new QToolButton(m_headerFrame);
     m_copyImageBtn->setObjectName(QStringLiteral("CopyImageBtn"));
     m_copyImageBtn->setText(QStringLiteral("Copy"));
     m_copyImageBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_copyImageBtn->setPopupMode(QToolButton::MenuButtonPopup);
     m_copyImageBtn->setIconSize(QSize(16, 16));
     m_copyImageBtn->setFocusPolicy(Qt::NoFocus);
+    m_copyImageBtn->setCursor(Qt::PointingHandCursor);
+    m_copyMenu = new QMenu(m_copyImageBtn);
+    QAction* copyImgAct = m_copyMenu->addAction(QStringLiteral("Copy Assembled PNG (Ctrl+C)"));
+    m_copyAndCloseAction = m_copyMenu->addAction(QStringLiteral("Copy PNG & Close (Ctrl+Shift+C)"));
+    m_copyMenu->addSeparator();
+    QAction* copyNotesAct = m_copyMenu->addAction(QStringLiteral("Copy Layout Notes"));
+    QAction* copyNotesCloseAct = m_copyMenu->addAction(QStringLiteral("Copy Layout Notes & Close"));
+    connect(copyImgAct, &QAction::triggered, this, [this]() { triggerAction(ActionId::CopyImage); });
+    connect(m_copyAndCloseAction, &QAction::triggered, this, &MainWindow::copyImageAndClose);
+    connect(copyNotesAct, &QAction::triggered, this, &MainWindow::copyNotesToClipboard);
+    connect(copyNotesCloseAct, &QAction::triggered, this, [this]() {
+        copyNotesToClipboard();
+        close();
+    });
+    m_copyImageBtn->setMenu(m_copyMenu);
     connect(m_copyImageBtn, &QToolButton::clicked, this,
             [this]() { triggerAction(ActionId::CopyImage); });
     m_actionButtons.insert(ActionId::CopyImage, m_copyImageBtn);
@@ -867,9 +883,12 @@ QWidget* MainWindow::buildHeaderBar()
     m_exportQuickAction = m_exportMenu->addAction(QStringLiteral("Quick Save to Default Folder"));
     m_exportAsAction = m_exportMenu->addAction(QStringLiteral("Export Single PNG As…"));
     m_exportSlicesAction = m_exportMenu->addAction(QStringLiteral("Export Individual Slices to Folder…"));
+    m_exportMenu->addSeparator();
+    m_exportQuickAndCloseAction = m_exportMenu->addAction(QStringLiteral("Quick Save & Close"));
     connect(m_exportQuickAction, &QAction::triggered, this, [this]() { triggerAction(ActionId::QuickExport); });
     connect(m_exportAsAction, &QAction::triggered, this, [this]() { triggerAction(ActionId::ExportAs); });
     connect(m_exportSlicesAction, &QAction::triggered, this, &MainWindow::exportSlicesDialog);
+    connect(m_exportQuickAndCloseAction, &QAction::triggered, this, &MainWindow::quickExportAndClose);
     m_exportBtn->setMenu(m_exportMenu);
     connect(m_exportBtn, &QToolButton::clicked, this,
             [this]() { triggerAction(ActionId::QuickExport); });
@@ -894,11 +913,28 @@ QWidget* MainWindow::buildHeaderBar()
     m_settingsBtn->setObjectName(QStringLiteral("SettingsCogBtn"));
     m_settingsBtn->setIconSize(QSize(17, 17));
     m_settingsBtn->setFocusPolicy(Qt::NoFocus);
+    m_settingsBtn->setCursor(Qt::PointingHandCursor);
     connect(m_settingsBtn, &QToolButton::clicked, this,
             [this]() { triggerAction(ActionId::OpenSettings); });
     m_actionButtons.insert(ActionId::OpenSettings, m_settingsBtn);
     m_iconBindings.push_back({m_settingsBtn, QStringLiteral("settings-cog"), 17, false});
     layout->addWidget(m_settingsBtn);
+
+    layout->addWidget(makeHairline(QFrame::VLine, m_headerFrame));
+
+    m_closeBtn = new QToolButton(m_headerFrame);
+    m_closeBtn->setObjectName(QStringLiteral("CloseWindowBtn"));
+    m_closeBtn->setIconSize(QSize(16, 16));
+    m_closeBtn->setFocusPolicy(Qt::NoFocus);
+    m_closeBtn->setCursor(Qt::PointingHandCursor);
+    m_closeBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Close Editor"),
+        QStringLiteral("Ctrl+Q / Ctrl+W"),
+        QStringLiteral("Auto-saves your active .decoupage session and closes Decoupage cleanly."),
+        QStringLiteral("Resume anytime from Recent Sessions in the Omarchy bar popout. Use Ctrl+Shift+C to Copy PNG & Close in one step.")));
+    connect(m_closeBtn, &QToolButton::clicked, this, &QWidget::close);
+    m_iconBindings.push_back({m_closeBtn, QStringLiteral("close-window"), 16, false});
+    layout->addWidget(m_closeBtn);
 
     return m_headerFrame;
 }
@@ -1709,6 +1745,21 @@ void MainWindow::registerWindowShortcuts()
     helpShortcut->setContext(Qt::WindowShortcut);
     connect(helpShortcut, &QShortcut::activated, this, &MainWindow::openHelpGuideDialog);
     m_windowShortcuts.push_back(helpShortcut);
+
+    auto* quitShortcutQ = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q), this);
+    quitShortcutQ->setContext(Qt::WindowShortcut);
+    connect(quitShortcutQ, &QShortcut::activated, this, &QWidget::close);
+    m_windowShortcuts.push_back(quitShortcutQ);
+
+    auto* quitShortcutW = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_W), this);
+    quitShortcutW->setContext(Qt::WindowShortcut);
+    connect(quitShortcutW, &QShortcut::activated, this, &QWidget::close);
+    m_windowShortcuts.push_back(quitShortcutW);
+
+    auto* copyCloseShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C), this);
+    copyCloseShortcut->setContext(Qt::WindowShortcut);
+    connect(copyCloseShortcut, &QShortcut::activated, this, &MainWindow::copyImageAndClose);
+    m_windowShortcuts.push_back(copyCloseShortcut);
 }
 
 void MainWindow::refreshShortcutsAndTooltips()
@@ -1860,7 +1911,7 @@ QFrame#CapturePillFrame {
 QFrame#CapturePillFrame QToolButton {
     border: none;
     background-color: transparent;
-    padding: 3px 7px;
+    padding: 3px 5px;
     border-radius: 5px;
     font-size: 11px;
     font-weight: 600;
@@ -1891,6 +1942,13 @@ QToolButton#ExportSplitBtn {
     border: 1px solid %3;
     font-weight: 600;
     padding-right: 18px;
+}
+QToolButton#CopyImageBtn {
+    padding-right: 18px;
+}
+QToolButton#CloseWindowBtn:hover {
+    background-color: %9;
+    border-color: %9;
 }
 QPushButton#StagingCardBtn {
     text-align: left;
@@ -2116,8 +2174,14 @@ void MainWindow::syncActionEnablement()
     setActEnabled(ActionId::SaveSession, hasDoc);
     setActEnabled(ActionId::CopyImage, hasDoc);
     setActEnabled(ActionId::QuickExport, hasDoc);
+    if (m_copyAndCloseAction) {
+        m_copyAndCloseAction->setEnabled(hasDoc);
+    }
     if (m_exportQuickAction) {
         m_exportQuickAction->setEnabled(hasDoc);
+    }
+    if (m_exportQuickAndCloseAction) {
+        m_exportQuickAndCloseAction->setEnabled(hasDoc);
     }
     if (m_exportAsAction) {
         m_exportAsAction->setEnabled(hasDoc);
@@ -3171,17 +3235,17 @@ bool MainWindow::copyAssembledImageToClipboard()
             QByteArray pngBytes;
             QBuffer buf(&pngBytes);
             if (buf.open(QIODevice::WriteOnly) && rendered.save(&buf, "PNG")) {
-                auto* proc = new QProcess(nullptr);
-                connect(proc, &QProcess::finished, proc, &QObject::deleteLater);
-                connect(proc, &QProcess::errorOccurred, proc,
-                        [proc](QProcess::ProcessError) { proc->deleteLater(); });
-                proc->start(wlCopyExe, {QStringLiteral("--type"), QStringLiteral("image/png")});
-                if (proc->waitForStarted(250)) {
-                    proc->write(pngBytes);
-                    proc->waitForBytesWritten(2000);
-                    proc->closeWriteChannel();
-                } else {
-                    proc->deleteLater();
+                // wl-copy reads stdin, forks a detached Wayland clipboard daemon, and exits.
+                // Wait for the parent wl-copy process to finish so the clipboard persists even if
+                // the user immediately closes Decoupage (e.g., via Copy & Close / Ctrl+Shift+C).
+                QProcess proc;
+                proc.setStandardOutputFile(QProcess::nullDevice());
+                proc.setStandardErrorFile(QProcess::nullDevice());
+                proc.start(wlCopyExe, {QStringLiteral("--type"), QStringLiteral("image/png")});
+                if (proc.waitForStarted(300)) {
+                    proc.write(pngBytes);
+                    proc.closeWriteChannel();
+                    proc.waitForFinished(1500);
                 }
             }
         }
@@ -3189,6 +3253,24 @@ bool MainWindow::copyAssembledImageToClipboard()
 
     flashButtonLabel(m_copyImageBtn, QStringLiteral("Copied!"), QStringLiteral("Copy"));
     showStatusHint(QStringLiteral("Copied assembled PNG to clipboard — ready to paste (Ctrl+V)."));
+    return true;
+}
+
+bool MainWindow::copyImageAndClose()
+{
+    if (!copyAssembledImageToClipboard()) {
+        return false;
+    }
+    close();
+    return true;
+}
+
+bool MainWindow::quickExportAndClose()
+{
+    if (quickExportToDefaultFolder().isEmpty()) {
+        return false;
+    }
+    close();
     return true;
 }
 
@@ -3203,17 +3285,14 @@ void MainWindow::copyTextToClipboard(const QString& text) const
     if (!isHeadlessOffscreen() && isWayland) {
         const QString wlCopyExe = QStandardPaths::findExecutable(QStringLiteral("wl-copy"));
         if (!wlCopyExe.isEmpty()) {
-            auto* proc = new QProcess(nullptr);
-            connect(proc, &QProcess::finished, proc, &QObject::deleteLater);
-            connect(proc, &QProcess::errorOccurred, proc,
-                    [proc](QProcess::ProcessError) { proc->deleteLater(); });
-            proc->start(wlCopyExe, {QStringLiteral("--type"), QStringLiteral("text/plain")});
-            if (proc->waitForStarted(250)) {
-                proc->write(text.toUtf8());
-                proc->waitForBytesWritten(1500);
-                proc->closeWriteChannel();
-            } else {
-                proc->deleteLater();
+            QProcess proc;
+            proc.setStandardOutputFile(QProcess::nullDevice());
+            proc.setStandardErrorFile(QProcess::nullDevice());
+            proc.start(wlCopyExe, {QStringLiteral("--type"), QStringLiteral("text/plain")});
+            if (proc.waitForStarted(300)) {
+                proc.write(text.toUtf8());
+                proc.closeWriteChannel();
+                proc.waitForFinished(1000);
             }
         }
     }
@@ -3745,11 +3824,13 @@ QDialog* MainWindow::createHelpGuideDialog(QWidget* parent)
         "<li><b>Auto-Save:</b> Every capture and edit auto-saves into a <code>.decoupage</code> bundle so you never lose work when closing. Resume anytime from <b>Open</b> or the Omarchy bar popout.</li>"
         "<li><b>Immutable Revisions (<code>%2</code>):</b> Click <b>+ Save Revision</b> in the bottom strip to snapshot an option (for example, Layout A vs. Layout B). Flip with <b>%3</b> / <b>%4</b> or click pills directly; right-click any pill to rename, update, or delete.</li>"
         "</ul>"
-        "<h3 style='color:%1;'>Sending Mockups to Coding Agents</h3>"
+        "<h3 style='color:%1;'>Sending Mockups to Coding Agents &amp; Closing</h3>"
         "<ul>"
         "<li><b>Copy (<code>%5</code>):</b> Copies the full assembled layout + markup as a crisp PNG to your clipboard—just <b>Ctrl+V</b> into your coding agent.</li>"
+        "<li><b>Copy &amp; Close (<code>Ctrl+Shift+C</code>):</b> Available from the <b>Copy ▾</b> dropdown—copies the PNG to the persistent Wayland clipboard, auto-saves your session, and closes Decoupage in one click.</li>"
         "<li><b>Notes:</b> Copies a compact Markdown summary of every moved, deleted, staged, and AI-filled chunk so the agent sees exact intent alongside your image.</li>"
-        "<li><b>Export (<code>%6</code>):</b> One-click save straight to your default export folder (configured in Settings). Click the dropdown arrow beside <b>Export</b> for <i>Export Single PNG As…</i> or <i>Export Individual Slices to Folder…</i>.</li>"
+        "<li><b>Export (<code>%6</code>):</b> One-click save straight to your default export folder. Click the dropdown arrow beside <b>Export</b> for <i>Quick Save &amp; Close</i>, <i>Export Single PNG As…</i>, or <i>Export Individual Slices…</i>.</li>"
+        "<li><b>Close Anytime (<code>×</code> / <code>Ctrl+Q</code> / <code>Ctrl+W</code>):</b> Auto-saves your active session and closes cleanly—click any card under <b>Recent Sessions</b> in the Omarchy bar popout to pick right back up.</li>"
         "</ul>")
         .arg(accentHex,
              key(ActionId::SaveRevision),
@@ -4266,6 +4347,15 @@ QToolButton* MainWindow::revisionButton(const QString& revisionId) const
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    if (m_captureProc) {
+        m_captureProc->disconnect(this);
+        if (m_captureProc->state() != QProcess::NotRunning) {
+            m_captureProc->terminate();
+            m_captureProc->waitForFinished(300);
+        }
+        m_captureProc->deleteLater();
+        m_captureProc = nullptr;
+    }
     closeActiveSessionAndReleaseLock(true);
     event->accept();
 }

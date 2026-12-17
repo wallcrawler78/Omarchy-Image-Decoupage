@@ -98,6 +98,10 @@ BIN_DIR="$TARGET_PREFIX/bin"
 EDITOR_BIN="$BUILD_DIR/omarchy-decoupage"
 CAPTURE_SRC="$REPO_ROOT/bin/omarchy-decoupage-capture"
 PLUGIN_SRC="$REPO_ROOT/plugin"
+DESKTOP_SRC="$REPO_ROOT/assets/omarchy-decoupage.desktop"
+APP_ICON_SRC="$REPO_ROOT/assets/omarchy-decoupage.svg"
+DESKTOP_DIR="$TARGET_PREFIX/share/applications"
+ICON_DIR="$TARGET_PREFIX/share/icons/hicolor/scalable/apps"
 
 [[ -f "$CAPTURE_SRC" ]] || die "missing capture helper: $CAPTURE_SRC"
 [[ -d "$PLUGIN_SRC" ]] || die "missing plugin directory: $PLUGIN_SRC"
@@ -130,6 +134,8 @@ fi
 if [[ "$DRY_RUN" -eq 1 ]]; then
     printf '[dry-run] install -Dm755 %q %q\n' "$EDITOR_BIN" "$BIN_DIR/omarchy-decoupage"
     printf '[dry-run] install -Dm755 %q %q\n' "$CAPTURE_SRC" "$BIN_DIR/omarchy-decoupage-capture"
+    printf '[dry-run] install -Dm644 %q %q\n' "$APP_ICON_SRC" "$ICON_DIR/omarchy-decoupage.svg"
+    printf '[dry-run] install -Dm644 %q %q\n' "$DESKTOP_SRC" "$DESKTOP_DIR/omarchy-decoupage.desktop"
     printf '[dry-run] copy plugin files from %q -> %q\n' "$PLUGIN_SRC" "$TARGET_PLUGIN_DIR"
     if command -v omarchy >/dev/null 2>&1; then
         printf '[dry-run] omarchy plugin validate %q\n' "$TARGET_PLUGIN_DIR"
@@ -144,6 +150,19 @@ else
     printf '==> Installing binaries to %s...\n' "$BIN_DIR"
     install -Dm755 "$EDITOR_BIN" "$BIN_DIR/omarchy-decoupage"
     install -Dm755 "$CAPTURE_SRC" "$BIN_DIR/omarchy-decoupage-capture"
+
+    if [[ -f "$APP_ICON_SRC" && -f "$DESKTOP_SRC" ]]; then
+        printf '==> Installing desktop launcher & dock icon to %s...\n' "$TARGET_PREFIX/share"
+        install -Dm644 "$APP_ICON_SRC" "$ICON_DIR/omarchy-decoupage.svg"
+        mkdir -p "$DESKTOP_DIR"
+        sed -e "s|^Exec=omarchy-decoupage |Exec=$PREFIX/bin/omarchy-decoupage |" \
+            -e "s|^Exec=omarchy-decoupage-capture |Exec=$PREFIX/bin/omarchy-decoupage-capture |" \
+            "$DESKTOP_SRC" > "$DESKTOP_DIR/omarchy-decoupage.desktop"
+        chmod 644 "$DESKTOP_DIR/omarchy-decoupage.desktop"
+        if [[ -z "$DESTDIR" ]] && command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
+        fi
+    fi
 
     printf '==> Installing Omarchy shell plugin to %s...\n' "$TARGET_PLUGIN_DIR"
     rm -rf "$TARGET_PLUGIN_DIR"
@@ -178,6 +197,7 @@ cat <<EOF
 Installation complete!
   Editor binary : $BIN_DIR/omarchy-decoupage
   Capture bridge: $BIN_DIR/omarchy-decoupage-capture
+  Desktop entry : $DESKTOP_DIR/omarchy-decoupage.desktop
   Plugin folder : $TARGET_PLUGIN_DIR
 
 Next steps:
