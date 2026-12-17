@@ -17,6 +17,7 @@
 #include <QPen>
 #include <QResizeEvent>
 #include <QSet>
+#include <QStyleHints>
 #include <QUndoStack>
 #include <QWheelEvent>
 
@@ -145,8 +146,17 @@ void CanvasView::notifyExternalDocumentChange()
                 validSelection.push_back(id);
             }
         }
-        if (validSelection != m_selectedChunkIds) {
-            m_selectedChunkIds = std::move(validSelection);
+        const QVector<int> expanded = m_state->chunks.expandSelectionWithGroups(validSelection);
+        QVector<int> normalized;
+        normalized.reserve(expanded.size());
+        for (int id : expanded) {
+            const Chunk* c = m_state->chunks.find(id);
+            if (c && !c->staged && !normalized.contains(id)) {
+                normalized.push_back(id);
+            }
+        }
+        if (normalized != m_selectedChunkIds) {
+            m_selectedChunkIds = std::move(normalized);
             emit selectionChanged(m_selectedChunkIds);
         }
 
@@ -671,7 +681,7 @@ void CanvasView::cancelActiveInteractions()
 {
     m_dragMode = DragMode::None;
     m_dragPreviewPositions.clear();
-    m_dragRawPositions.clear();
+    m_dragSnapped = false;
     m_activeSnapGuides.clear();
     m_hasSlicePreview = false;
     m_hasDraftMarkup = false;
@@ -679,6 +689,7 @@ void CanvasView::cancelActiveInteractions()
     m_markupEraseChanged = false;
     m_aiSlotPreviewRect = QRect();
     m_aiSlotPreviewTargetChunkId = -1;
+    m_lastErasedSegment.reset();
 }
 
 QPixmap CanvasView::badgePixmap(const QString& iconName, const QColor& tint) const
@@ -1297,47 +1308,153 @@ bool CanvasView::executeAction(ActionId action)
             || m_selectedChunkIds.isEmpty()) {
             return false;
         }
-        DocumentState before = *m_state;
-        DocumentState after = *m_state;
-        bool anyChanged = false;
-        bool anyNeedsGhost = false;
-        QString lastError;
-        QMap<int, QPoint> fromPositions;
-        QMap<int, QPoint> toPositions;
 
         const QVector<int> expanded =
             m_state->chunks.expandSelectionWithGroups(m_selectedChunkIds);
+
+        struct ResetMember {
+            int id = 0;
+            QPoint oldPos;
+            bool oldGhosted = false;
+            QPoint targetPos;
+            QRect targetRect;
+        };
+        struct ResetUnit {
+            int key = 0;
+            QVector<int> allIds;
+            QVector<ResetMember> members;
+            bool needsGhost = false;
+        };
+
+        QVector<ResetUnit> units;
+        QHash<int, int> unitIndexByKey;
+        QSet<int> movableMemberIds;
+        QString lastError;
+
         for (int id : expanded) {
-            const Chunk* cur = after.chunks.find(id);
-            if (!cur || cur->staged) {
+            const Chunk* c = m_state->chunks.find(id);
+            if (!c || c->staged) {
                 continue;
             }
-            const QPoint oldPos = cur->pos;
-            bool needsGhost = false;
-            const MoveResult res = LayoutPhysics::resetToOriginal(after.chunks, id, &needsGhost);
-            if (res.outcome == MoveOutcome::Moved) {
-                if (needsGhost) {
-                    after.chunks.setGhosted({id}, true);
-                    anyNeedsGhost = true;
-                } else if (cur->ghosted) {
-                    after.chunks.setGhosted({id}, false);
-                }
-                if (after.chunks.applyPositions(res.newPositions)) {
-                    anyChanged = true;
-                    fromPositions.insert(id, oldPos);
-                    toPositions.insert(id, res.newPositions.value(id));
-                }
-            } else if (res.outcome == MoveOutcome::BlockedByPin) {
-                m_animator->triggerBlockedRecoil(id, Direction::Left);
-                lastError = res.statusHint;
+            const int key = (c->groupId > 0) ? c->groupId : -c->id;
+            int uIdx = unitIndexByKey.value(key, -1);
+            if (uIdx < 0) {
+                uIdx = units.size();
+                unitIndexByKey.insert(key, uIdx);
+                units.push_back(ResetUnit{key, {}, {}, false});
+            }
+            units[uIdx].allIds.push_back(id);
+            if (c->originalRect.isValid() && !c->originalRect.isEmpty()) {
+                units[uIdx].members.push_back(
+                    ResetMember{id,
+                                c->pos,
+                                c->ghosted,
+                                c->originalRect.topLeft(),
+                                QRect(c->originalRect.topLeft(), c->size)});
             }
         }
 
-        if (!anyChanged) {
+        QVector<ResetUnit> movableUnits;
+        for (const ResetUnit& u : units) {
+            bool anyPinned = false;
+            for (int id : u.allIds) {
+                if (const Chunk* c = m_state->chunks.find(id); c && c->pinned) {
+                    anyPinned = true;
+                    break;
+                }
+            }
+            if (anyPinned) {
+                for (int id : u.allIds) {
+                    m_animator->triggerBlockedRecoil(id, Direction::Left);
+                }
+                lastError = QStringLiteral("Chunk is pinned — press P to unpin.");
+                continue;
+            }
+            if (u.members.isEmpty()) {
+                continue;
+            }
+            movableUnits.push_back(u);
+            for (const ResetMember& m : u.members) {
+                movableMemberIds.insert(m.id);
+            }
+        }
+
+        if (movableUnits.isEmpty()) {
             if (!lastError.isEmpty()) {
                 emit statusHint(lastError);
             }
             return true;
+        }
+
+        QVector<QRect> externalNonGhosted;
+        for (const Chunk& c : m_state->chunks.chunks()) {
+            if (c.staged || c.ghosted || movableMemberIds.contains(c.id)) {
+                continue;
+            }
+            externalNonGhosted.push_back(c.rect());
+        }
+
+        QVector<QRect> placedSolidRects;
+        DocumentState before = *m_state;
+        DocumentState after = *m_state;
+        QMap<int, QPoint> fromPositions;
+        QMap<int, QPoint> toPositions;
+        QVector<int> ghostChangedOnlyIds;
+        bool anyChanged = false;
+        bool anyNeedsGhost = false;
+
+        for (ResetUnit& u : movableUnits) {
+            bool overlap = false;
+            for (int i = 0; i < u.members.size() && !overlap; ++i) {
+                const QRect& r = u.members[i].targetRect;
+                for (const QRect& ext : externalNonGhosted) {
+                    if (ChunkModel::rectsOverlap(r, ext)) {
+                        overlap = true;
+                        break;
+                    }
+                }
+                for (int j = i + 1; j < u.members.size() && !overlap; ++j) {
+                    if (ChunkModel::rectsOverlap(r, u.members[j].targetRect)) {
+                        overlap = true;
+                    }
+                }
+                for (const QRect& placed : placedSolidRects) {
+                    if (ChunkModel::rectsOverlap(r, placed)) {
+                        overlap = true;
+                        break;
+                    }
+                }
+            }
+            u.needsGhost = overlap;
+            if (!overlap) {
+                for (const ResetMember& m : u.members) {
+                    placedSolidRects.push_back(m.targetRect);
+                }
+            }
+
+            anyNeedsGhost = anyNeedsGhost || u.needsGhost;
+            after.chunks.setGhosted(u.allIds, u.needsGhost);
+
+            for (const ResetMember& m : u.members) {
+                if (m.oldPos != m.targetPos) {
+                    fromPositions.insert(m.id, m.oldPos);
+                    toPositions.insert(m.id, m.targetPos);
+                    anyChanged = true;
+                } else if (m.oldGhosted != u.needsGhost) {
+                    ghostChangedOnlyIds.push_back(m.id);
+                    anyChanged = true;
+                }
+            }
+        }
+
+        if (!anyChanged) {
+            return true;
+        }
+        if (!toPositions.isEmpty() && !after.chunks.applyPositions(toPositions)) {
+            return false;
+        }
+        if (after.chunks.hasNonGhostOverlap()) {
+            return false;
         }
 
         commitChunkMutation(
@@ -1345,6 +1462,9 @@ bool CanvasView::executeAction(ActionId action)
         for (auto it = toPositions.constBegin(); it != toPositions.constEnd(); ++it) {
             m_animator->triggerMove(
                 it.key(), QPointF(fromPositions.value(it.key())), QPointF(it.value()));
+        }
+        for (int id : ghostChangedOnlyIds) {
+            m_animator->triggerPopIn(id);
         }
         emit statusHint(anyNeedsGhost ? QStringLiteral("Reset to original slot (Ghost mode).")
                                       : QStringLiteral("Reset chunk(s) to original coordinates."));
@@ -2005,6 +2125,16 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
                 const bool ok = fullLine ? after.sliceGraph.removeFullLine(hitSeg->id)
                                          : after.sliceGraph.removeAtomicSegment(hitSeg->id);
                 if (ok) {
+                    if (!fullLine) {
+                        m_lastErasedBeforeState = before;
+                        m_lastErasedAfterGraph = after.sliceGraph;
+                        m_lastErasedSegment = *hitSeg;
+                        m_lastErasedWidgetPos = widgetPt;
+                        m_lastErasedTimer.restart();
+                        m_lastErasedPushedToUndo = (m_undoStack != nullptr);
+                    } else {
+                        m_lastErasedSegment.reset();
+                    }
                     commitSliceMutation(std::move(before),
                                         std::move(after),
                                         fullLine ? QStringLiteral("Remove Cut Line")
@@ -2023,6 +2153,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
         if (canDragSegment) {
             m_dragMode = DragMode::SliceLine;
             m_draggingSliceSegId = hitSeg->id;
+            m_draggingSliceOrigCoord = hitSeg->coord;
             m_draggingSliceOri = hitSeg->orientation;
             m_dragBeforeState = *m_state;
             m_previewSliceGraph = m_state->sliceGraph;
@@ -2146,7 +2277,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
             m_dragMode = DragMode::ChunkDrag;
             m_dragBeforeState = *m_state;
             m_dragPreviewPositions.clear();
-            m_dragRawPositions.clear();
+            m_dragSnapped = false;
             m_activeSnapGuides.clear();
             m_pinnedDragRecoiled = false;
 
@@ -2157,7 +2288,6 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
                     minX = std::min(minX, c->pos.x());
                     minY = std::min(minY, c->pos.y());
                     m_dragPreviewPositions.insert(id, c->pos);
-                    m_dragRawPositions.insert(id, c->pos);
                 }
             }
             m_dragSelectionStartTopLeft =
@@ -2208,9 +2338,18 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
         if (event->modifiers().testFlag(Qt::ShiftModifier)) {
             newCoord = qRound(static_cast<qreal>(newCoord) / kSliceSnapGridPx) * kSliceSnapGridPx;
         }
-        SliceGraph trial = m_dragBeforeState.sliceGraph;
-        if (trial.moveLine(m_draggingSliceSegId, newCoord)) {
-            m_previewSliceGraph = std::move(trial);
+        const QSize frame = m_dragBeforeState.sliceGraph.imageSize();
+        const int maxCoord = (m_draggingSliceOri == CutOrientation::Horizontal) ? frame.height()
+                                                                                : frame.width();
+        const int clampedCoord =
+            (maxCoord >= 2) ? std::clamp(newCoord, 1, maxCoord - 1) : newCoord;
+        if (clampedCoord == m_draggingSliceOrigCoord) {
+            m_previewSliceGraph = m_dragBeforeState.sliceGraph;
+        } else {
+            SliceGraph trial = m_dragBeforeState.sliceGraph;
+            if (trial.moveLine(m_draggingSliceSegId, clampedCoord)) {
+                m_previewSliceGraph = std::move(trial);
+            }
         }
         update();
         return;
@@ -2249,13 +2388,12 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
             snapThresholdPx(),
             &m_activeSnapGuides);
         const QPoint snappedDelta = snappedTopLeft - m_dragSelectionStartTopLeft;
+        m_dragSnapped = (snappedTopLeft != proposedTopLeft);
 
         m_dragPreviewPositions.clear();
-        m_dragRawPositions.clear();
         for (int id : m_selectedChunkIds) {
             if (const Chunk* c = m_dragBeforeState.chunks.find(id); c && !c->staged) {
                 m_dragPreviewPositions.insert(id, c->pos + snappedDelta);
-                m_dragRawPositions.insert(id, c->pos + rawDelta);
             }
         }
         update();
@@ -2404,13 +2542,18 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event)
             }
         }
         const QMap<int, QPoint> nextPositions = m_dragPreviewPositions;
-        const QMap<int, QPoint> rawPositions = m_dragRawPositions;
+        const bool snappedOnRelease = m_dragSnapped;
         m_dragPreviewPositions.clear();
-        m_dragRawPositions.clear();
+        m_dragSnapped = false;
         m_activeSnapGuides.clear();
 
         if (anyChanged) {
-            commitDragPositions(nextPositions, rawPositions, QStringLiteral("Drag Chunks"));
+            commitDragPositions(nextPositions, nextPositions, QStringLiteral("Drag Chunks"));
+            if (snappedOnRelease) {
+                for (auto it = nextPositions.constBegin(); it != nextPositions.constEnd(); ++it) {
+                    m_animator->triggerPopIn(it.key());
+                }
+            }
         }
         updateCursorShape();
         update();
@@ -2439,13 +2582,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event)
         const QMap<int, QPoint> nextPositions = m_dragPreviewPositions;
         m_dragPreviewPositions.clear();
         if (!nextPositions.isEmpty()) {
-            QMap<int, QPoint> fromPositions;
-            for (auto it = nextPositions.constBegin(); it != nextPositions.constEnd(); ++it) {
-                if (const Chunk* c = m_dragBeforeState.chunks.find(it.key())) {
-                    fromPositions.insert(it.key(), c->pos);
-                }
-            }
-            commitDragPositions(nextPositions, fromPositions, QStringLiteral("Ripple Band"));
+            commitDragPositions(nextPositions, nextPositions, QStringLiteral("Ripple Band"));
         }
         updateCursorShape();
         update();
@@ -2569,6 +2706,35 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent* event)
 
     if (m_activeLayer == ActiveLayer::Chunks && !m_state->slicedPhase
         && m_activeTool == EditorTool::SliceEraser) {
+        const int dblIntervalMs = std::max(
+            500, QGuiApplication::styleHints() ? QGuiApplication::styleHints()->mouseDoubleClickInterval() : 400);
+        const bool canPromoteFirstClick = m_lastErasedSegment.has_value()
+            && std::hypot(event->position().x() - m_lastErasedWidgetPos.x(),
+                          event->position().y() - m_lastErasedWidgetPos.y())
+                <= 8.0
+            && m_lastErasedTimer.isValid() && m_lastErasedTimer.elapsed() <= dblIntervalMs
+            && m_state->sliceGraph == m_lastErasedAfterGraph;
+
+        if (canPromoteFirstClick) {
+            const int segId = m_lastErasedSegment->id;
+            DocumentState before = m_lastErasedBeforeState;
+            DocumentState after = m_lastErasedBeforeState;
+            const bool hadUndo = m_lastErasedPushedToUndo;
+            m_lastErasedSegment.reset();
+
+            if (hadUndo && m_undoStack && m_undoStack->canUndo()
+                && m_undoStack->text(m_undoStack->index() - 1)
+                    == QStringLiteral("Remove Cut Segment")) {
+                m_undoStack->undo();
+            }
+            if (after.sliceGraph.removeFullLine(segId)) {
+                commitSliceMutation(
+                    std::move(before), std::move(after), QStringLiteral("Remove Cut Line"));
+                return;
+            }
+        }
+
+        m_lastErasedSegment.reset();
         if (const auto hitSeg = m_state->sliceGraph.hitTestSegment(canvasPt, tol)) {
             DocumentState before = *m_state;
             DocumentState after = *m_state;

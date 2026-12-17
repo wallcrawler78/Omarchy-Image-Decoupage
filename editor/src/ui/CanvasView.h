@@ -7,6 +7,7 @@
 #include "theme/OmarchyTheme.h"
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QImage>
 #include <QLine>
@@ -270,13 +271,21 @@ private:
 
     DocumentState m_dragBeforeState;
     int m_draggingSliceSegId = -1;
+    int m_draggingSliceOrigCoord = -1;
     CutOrientation m_draggingSliceOri = CutOrientation::Horizontal;
     SliceGraph m_previewSliceGraph;
     bool m_hasSlicePreview = false;
 
+    std::optional<CutSegment> m_lastErasedSegment;
+    DocumentState m_lastErasedBeforeState;
+    SliceGraph m_lastErasedAfterGraph;
+    QPointF m_lastErasedWidgetPos;
+    QElapsedTimer m_lastErasedTimer;
+    bool m_lastErasedPushedToUndo = false;
+
     QPoint m_dragSelectionStartTopLeft;
     QMap<int, QPoint> m_dragPreviewPositions;
-    QMap<int, QPoint> m_dragRawPositions;
+    bool m_dragSnapped = false;
     QVector<QLine> m_activeSnapGuides;
     bool m_pinnedDragRecoiled = false;
 

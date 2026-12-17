@@ -45,6 +45,11 @@ private slots:
     void testTallCanvasZoomAndScrollBounds();
     void testTwoPhaseSliceApplyReSplitAndVariantPill();
     void testSliceLineDragEraserAiHoleClickAndMarkupTools();
+    void testGroupedResetChunkPreservesNonOverlapAndUnghostsOnlyWhenAllFree();
+    void testNotifyExternalDocumentChangeExpandsGroupSelection();
+    void testSliceLineDragBackToOriginRestoresExactGraph();
+    void testChunkDragAndRippleDragReleaseDoNotJumpBackwards();
+    void testSliceEraserDoubleClickRemovesFullLineInSingleUndoStep();
 };
 
 void TestSpringAndCanvas::testSpringAnimatorSettlesAndRespectsZeroIntensity()
@@ -528,6 +533,214 @@ void TestSpringAndCanvas::testSliceLineDragEraserAiHoleClickAndMarkupTools()
     canvas.setAiBusyRect(QRect(0, 0, 200, 300));
     QVERIFY(!canvas.grab().isNull());
     canvas.setAiBusyRect(std::nullopt);
+}
+
+void TestSpringAndCanvas::testGroupedResetChunkPreservesNonOverlapAndUnghostsOnlyWhenAllFree()
+{
+    const QSize imgSize(400, 300);
+    const QImage src = makeTestImage(imgSize);
+    DocumentState state;
+    state.slicedPhase = true;
+    state.sliceGraph = SliceGraph(imgSize);
+    state.chunks.applyFromFaces(src,
+                                {QRect(0, 0, 100, 100),
+                                 QRect(100, 0, 100, 100),
+                                 QRect(200, 0, 100, 100)});
+
+    const int idA = state.chunks.chunks()[0].id;
+    const int idB = state.chunks.chunks()[1].id;
+    const int idC = state.chunks.chunks()[2].id;
+
+    // Move A and B down and group them; move C onto A's original slot (0,0), leaving B's slot (100,0) free.
+    QVERIFY(state.chunks.applyPositions({{idA, QPoint(0, 120)},
+                                       {idB, QPoint(100, 120)},
+                                       {idC, QPoint(0, 0)}}));
+    QVERIFY(state.chunks.groupChunks({idA, idB}) > 0);
+    QVERIFY(!state.chunks.hasNonGhostOverlap());
+
+    QUndoStack undoStack;
+    OmarchyTheme theme;
+    AppConfig cfg;
+    KeybindManager keybinds;
+
+    CanvasView canvas;
+    canvas.resize(800, 600);
+    canvas.bindState(&state, &undoStack, &src, &theme, &cfg, &keybinds);
+    canvas.selectChunks({idA, idB});
+
+    // ResetChunk: A's original slot is occupied by C while B's is free -> entire group must stay ghosted!
+    QVERIFY(canvas.executeAction(ActionId::ResetChunk));
+    QCOMPARE(state.chunks.find(idA)->pos, QPoint(0, 0));
+    QCOMPARE(state.chunks.find(idB)->pos, QPoint(100, 0));
+    QVERIFY(state.chunks.find(idA)->ghosted);
+    QVERIFY(state.chunks.find(idB)->ghosted);
+    QVERIFY(!state.chunks.hasNonGhostOverlap());
+
+    // Delete C to free (0,0) and reset again -> entire group clears non-overlap and unghosts cleanly.
+    QVERIFY(state.chunks.deleteChunks({idC}));
+    canvas.notifyExternalDocumentChange();
+    QVERIFY(canvas.executeAction(ActionId::ResetChunk));
+    QVERIFY(!state.chunks.find(idA)->ghosted);
+    QVERIFY(!state.chunks.find(idB)->ghosted);
+    QVERIFY(!state.chunks.hasNonGhostOverlap());
+}
+
+void TestSpringAndCanvas::testNotifyExternalDocumentChangeExpandsGroupSelection()
+{
+    const QSize imgSize(300, 200);
+    const QImage src = makeTestImage(imgSize);
+    DocumentState state;
+    state.slicedPhase = true;
+    state.chunks.applyFromFaces(src, {QRect(0, 0, 100, 100), QRect(100, 0, 100, 100)});
+    const int idA = state.chunks.chunks()[0].id;
+    const int idB = state.chunks.chunks()[1].id;
+
+    QUndoStack undoStack;
+    OmarchyTheme theme;
+    AppConfig cfg;
+    KeybindManager keybinds;
+
+    CanvasView canvas;
+    canvas.resize(600, 400);
+    canvas.bindState(&state, &undoStack, &src, &theme, &cfg, &keybinds);
+
+    canvas.selectChunks({idA, idB});
+    QVERIFY(canvas.executeAction(ActionId::GroupChunks));
+    QCOMPARE(state.chunks.find(idA)->groupId, state.chunks.find(idB)->groupId);
+    QVERIFY(state.chunks.find(idA)->groupId > 0);
+
+    // Undo grouping -> select only A -> Redo grouping externally -> notifyExternalDocumentChange must expand selection to {A, B}.
+    undoStack.undo();
+    QCOMPARE(state.chunks.find(idA)->groupId, 0);
+    canvas.notifyExternalDocumentChange();
+    canvas.selectChunks({idA});
+    QCOMPARE(canvas.selectedChunkIds(), QVector<int>{idA});
+
+    QSignalSpy selSpy(&canvas, &CanvasView::selectionChanged);
+    undoStack.redo();
+    canvas.notifyExternalDocumentChange();
+    QCOMPARE(canvas.selectedChunkIds().size(), 2);
+    QVERIFY(canvas.selectedChunkIds().contains(idA));
+    QVERIFY(canvas.selectedChunkIds().contains(idB));
+    QCOMPARE(selSpy.count(), 1);
+}
+
+void TestSpringAndCanvas::testSliceLineDragBackToOriginRestoresExactGraph()
+{
+    const QSize imgSize(400, 300);
+    const QImage src = makeTestImage(imgSize);
+    DocumentState state;
+    state.sliceGraph = SliceGraph(imgSize);
+    QVERIFY(state.sliceGraph.addCut(CutOrientation::Horizontal, QPoint(100, 100), CutMode::Cull));
+
+    QUndoStack undoStack;
+    OmarchyTheme theme;
+    AppConfig cfg;
+    KeybindManager keybinds;
+
+    CanvasView canvas;
+    canvas.resize(800, 600);
+    canvas.show();
+    canvas.bindState(&state, &undoStack, &src, &theme, &cfg, &keybinds);
+    canvas.zoom100();
+    canvas.setActiveTool(EditorTool::SelectMove);
+
+    const QPoint pStartW = canvas.canvasToWidget(QPointF(80.0, 100.0)).toPoint();
+    const QPoint pAwayW = canvas.canvasToWidget(QPointF(80.0, 132.0)).toPoint();
+    QTest::mousePress(&canvas, Qt::LeftButton, Qt::NoModifier, pStartW);
+    QTest::mouseMove(&canvas, pAwayW);
+    QTest::mouseMove(&canvas, pStartW);
+    QTest::mouseRelease(&canvas, Qt::LeftButton, Qt::NoModifier, pStartW);
+
+    QCOMPARE(state.sliceGraph.atomicSegments().size(), 1);
+    QCOMPARE(state.sliceGraph.atomicSegments().first().coord, 100);
+    QCOMPARE(undoStack.count(), 0);
+}
+
+void TestSpringAndCanvas::testChunkDragAndRippleDragReleaseDoNotJumpBackwards()
+{
+    const QSize imgSize(500, 400);
+    const QImage src = makeTestImage(imgSize);
+    DocumentState state;
+    state.slicedPhase = true;
+    state.chunks.applyFromFaces(src,
+                                {QRect(0, 0, 100, 100),
+                                 QRect(150, 0, 100, 100)});
+    const int idA = state.chunks.chunks()[0].id;
+    const int idB = state.chunks.chunks()[1].id;
+
+    QUndoStack undoStack;
+    OmarchyTheme theme;
+    AppConfig cfg;
+    KeybindManager keybinds;
+
+    CanvasView canvas;
+    canvas.resize(800, 600);
+    canvas.show();
+    canvas.bindState(&state, &undoStack, &src, &theme, &cfg, &keybinds);
+    canvas.zoom100();
+
+    // Drag A past B's left edge so raw cursor overlaps B while snap/collision clamps A flush at x=50.
+    // Release must NOT jump A into B (offset must stay zero).
+    canvas.setActiveTool(EditorTool::SelectMove);
+    const QPoint dragStartW = canvas.canvasToWidget(QPointF(50.0, 50.0)).toPoint();
+    const QPoint dragOverlapW = canvas.canvasToWidget(QPointF(170.0, 50.0)).toPoint();
+    QTest::mousePress(&canvas, Qt::LeftButton, Qt::NoModifier, dragStartW);
+    QTest::mouseMove(&canvas, dragOverlapW);
+    QTest::mouseRelease(&canvas, Qt::LeftButton, Qt::NoModifier, dragOverlapW);
+
+    QCOMPARE(state.chunks.find(idA)->pos, QPoint(50, 0));
+    QVERIFY(!state.chunks.hasNonGhostOverlap());
+    QCOMPARE(canvas.animator()->transformFor(idA).offset, QPointF(0.0, 0.0));
+
+    // RippleDrag down by 80px and release -> chunks already rendered at +80px must NOT jump back to y=0.
+    canvas.setActiveTool(EditorTool::RippleH);
+    const QPoint ripStartW = canvas.canvasToWidget(QPointF(50.0, 0.0)).toPoint();
+    const QPoint ripEndW = canvas.canvasToWidget(QPointF(50.0, 80.0)).toPoint();
+    QTest::mousePress(&canvas, Qt::LeftButton, Qt::NoModifier, ripStartW);
+    QTest::mouseMove(&canvas, ripEndW);
+    QTest::mouseRelease(&canvas, Qt::LeftButton, Qt::NoModifier, ripEndW);
+
+    QCOMPARE(state.chunks.find(idA)->pos, QPoint(50, 80));
+    QCOMPARE(state.chunks.find(idB)->pos, QPoint(150, 80));
+    QCOMPARE(canvas.animator()->transformFor(idA).offset, QPointF(0.0, 0.0));
+    QCOMPARE(canvas.animator()->transformFor(idB).offset, QPointF(0.0, 0.0));
+}
+
+void TestSpringAndCanvas::testSliceEraserDoubleClickRemovesFullLineInSingleUndoStep()
+{
+    const QSize imgSize(400, 300);
+    const QImage src = makeTestImage(imgSize);
+    DocumentState state;
+    state.sliceGraph = SliceGraph(imgSize);
+    QVERIFY(state.sliceGraph.addCut(CutOrientation::Horizontal, QPoint(100, 100), CutMode::Cull));
+    QVERIFY(state.sliceGraph.addCut(CutOrientation::Vertical, QPoint(200, 100), CutMode::Cull));
+    QCOMPARE(state.sliceGraph.atomicSegments().size(), 4);
+
+    QUndoStack undoStack;
+    OmarchyTheme theme;
+    AppConfig cfg;
+    KeybindManager keybinds;
+
+    CanvasView canvas;
+    canvas.resize(800, 600);
+    canvas.show();
+    canvas.bindState(&state, &undoStack, &src, &theme, &cfg, &keybinds);
+    canvas.zoom100();
+    canvas.setActiveTool(EditorTool::SliceEraser);
+
+    // Real double-click (press+release+dclick+release) on left horizontal segment removes entire H line.
+    const QPoint leftHPosW = canvas.canvasToWidget(QPointF(100.0, 100.0)).toPoint();
+    QTest::mouseDClick(&canvas, Qt::LeftButton, Qt::NoModifier, leftHPosW);
+
+    QCOMPARE(state.sliceGraph.atomicSegments().size(), 1);
+    QCOMPARE(state.sliceGraph.atomicSegments().first().orientation, CutOrientation::Vertical);
+    QCOMPARE(state.sliceGraph.atomicSegments().first().coord, 200);
+    QCOMPARE(undoStack.count(), 1);
+
+    // One undo restores the entire H line (all 4 segments).
+    undoStack.undo();
+    QCOMPARE(state.sliceGraph.atomicSegments().size(), 4);
 }
 
 QTEST_MAIN(TestSpringAndCanvas)
