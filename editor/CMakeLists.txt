@@ -12,6 +12,8 @@ set(CMAKE_AUTORCC ON)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg Network Test)
 
 add_library(decoupage_core STATIC
+    src/core/SliceGraph.h
+    src/core/SliceGraph.cpp
     src/theme/OmarchyTheme.h
     src/theme/OmarchyTheme.cpp
     src/theme/IconLoader.h
@@ -65,3 +67,4 @@ endmacro()
 
 add_decoupage_test(test_theme_and_icons tests/test_theme_and_icons.cpp)
 add_decoupage_test(test_config_and_keybinds tests/test_config_and_keybinds.cpp)
+add_decoupage_test(test_slice_graph tests/test_slice_graph.cpp)
