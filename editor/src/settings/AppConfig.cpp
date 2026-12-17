@@ -228,6 +228,7 @@ bool AppConfig::loadConfig(const QString& configPath, const QString& secretsPath
         if (cfgObj.contains(QStringLiteral("globalHyprShortcut"))) {
             loaded.globalHyprShortcut = cfgObj.value(QStringLiteral("globalHyprShortcut")).toString(loaded.globalHyprShortcut);
         }
+        loaded.showScrollCaptureGuide = cfgObj.value(QStringLiteral("showScrollCaptureGuide")).toBool(loaded.showScrollCaptureGuide);
 
         if (cfgObj.contains(QStringLiteral("autoSlicerProviderId"))) {
             loaded.autoSlicerProviderId = cfgObj.value(QStringLiteral("autoSlicerProviderId")).toString(loaded.autoSlicerProviderId);
@@ -303,6 +304,7 @@ bool AppConfig::saveConfig(const QString& configPath, const QString& secretsPath
     cfgObj.insert(QStringLiteral("defaultCaptureMode"), captureModeToString(defaultCaptureMode));
     cfgObj.insert(QStringLiteral("globalShortcutAction"), globalShortcutActionToString(globalShortcutAction));
     cfgObj.insert(QStringLiteral("globalHyprShortcut"), globalHyprShortcut);
+    cfgObj.insert(QStringLiteral("showScrollCaptureGuide"), showScrollCaptureGuide);
 
     cfgObj.insert(QStringLiteral("autoSlicerProviderId"), autoSlicerProviderId);
     cfgObj.insert(QStringLiteral("chunkFillProviderId"), chunkFillProviderId);

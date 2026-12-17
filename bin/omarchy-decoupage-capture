@@ -263,6 +263,9 @@ capture_scroll() {
     if [[ -z "$captured_png" && "$pictures_dir" != "$screenshot_dir" ]]; then
         captured_png="$(find_newest_png_since "$pictures_dir" "$marker")"
     fi
+    if [[ -z "$captured_png" && "$HOME/Screenshots" != "$screenshot_dir" ]]; then
+        captured_png="$(find_newest_png_since "$HOME/Screenshots" "$marker")"
+    fi
     rm -f "$marker"
 
     if [[ -n "$captured_png" && -f "$captured_png" ]]; then
@@ -287,7 +290,9 @@ capture_scroll() {
         fi
     fi
 
-    die "scroll capture finished but no new PNG was found in '$screenshot_dir' or clipboard"
+    # omasnap exits 0 when the user dismisses/cancels the overlay with Esc.
+    # Treat zero-output exit as a clean cancellation rather than a fatal error.
+    exit 0
 }
 
 open_capture_menu() {

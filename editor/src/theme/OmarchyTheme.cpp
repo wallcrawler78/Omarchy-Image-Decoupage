@@ -555,12 +555,19 @@ QTabBar::tab:selected {
     color: %7;
     border-color: %7;
 }
-QMenu, QToolTip {
+QMenu {
     background-color: %6;
     color: %2;
     border: 1px solid %4;
     border-radius: 6px;
     padding: 4px;
+}
+QToolTip {
+    background-color: %6;
+    color: %2;
+    border: 1px solid %7;
+    border-radius: 7px;
+    padding: 7px 10px;
 }
 QMenu::item:selected {
     background-color: %8;

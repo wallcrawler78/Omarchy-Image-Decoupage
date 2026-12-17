@@ -11,9 +11,11 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QDateTime>
+#include <QDialog>
 #include <QDir>
 #include <QEvent>
 #include <QFileDialog>
@@ -36,12 +38,14 @@
 #include <QScrollArea>
 #include <QShortcut>
 #include <QSlider>
-#include <QStyle>
 #include <QStandardPaths>
+#include <QStyle>
+#include <QTabWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <memory>
 
 namespace {
 
@@ -173,6 +177,224 @@ QColor resolveContextBackdropColor(const QImage& source,
     return surfaceFallback;
 }
 
+struct ActionHelpText {
+    QString description;
+    QString tip;
+};
+
+QString formatRichToolTip(const QString& title,
+                          const QString& shortcut,
+                          const QString& description,
+                          const QString& tip = {})
+{
+    const QString shortcutHtml = shortcut.isEmpty()
+        ? QString()
+        : QStringLiteral("&nbsp;&nbsp;<code>(%1)</code>").arg(shortcut.toHtmlEscaped());
+    const QString descHtml = description.isEmpty()
+        ? QString()
+        : QStringLiteral("<br/>%1").arg(description.toHtmlEscaped());
+    const QString tipHtml = tip.isEmpty()
+        ? QString()
+        : QStringLiteral("<br/><i>Tip: %1</i>").arg(tip.toHtmlEscaped());
+
+    const bool useWideWrap = (description.size() + tip.size()) > 52;
+    if (useWideWrap) {
+        return QStringLiteral("<table cellspacing='0' cellpadding='0' width='290'><tr><td>"
+                              "<b>%1</b>%2%3%4"
+                              "</td></tr></table>")
+            .arg(title.toHtmlEscaped(), shortcutHtml, descHtml, tipHtml);
+    }
+    return QStringLiteral("<b>%1</b>%2%3%4")
+        .arg(title.toHtmlEscaped(), shortcutHtml, descHtml, tipHtml);
+}
+
+ActionHelpText actionHelpSpec(ActionId action, bool stopCutMode)
+{
+    switch (action) {
+    case ActionId::SelectMove:
+        return {QStringLiteral("Select and rearrange sliced chunks like magnetic puzzle pieces—chunks never resize or overlap unless Ghosted."),
+                QStringLiteral("Arrow keys slide/leap edge-to-edge · Shift+Arrow swaps · Ctrl+Arrow nudges · Shift+Click selects multiple.")};
+    case ActionId::SliceH:
+        return {QStringLiteral("Place a horizontal cut line across the screenshot (or re-split an individual chunk after cuts are applied)."),
+                QStringLiteral("Click anywhere to drop a cut, drag lines to reposition, then press Enter to apply cuts.")};
+    case ActionId::SliceV:
+        return {QStringLiteral("Place a vertical cut line across the screenshot (or re-split an individual chunk after cuts are applied)."),
+                QStringLiteral("Toggle Cull vs. Stop (T) to decide whether new cuts pass through existing lines or form T-junctions.")};
+    case ActionId::ToggleCutMode:
+        if (stopCutMode) {
+            return {QStringLiteral("Currently in Stop-at-Path mode: new slice lines stop when they meet an existing cut line (clean T-junctions)."),
+                    QStringLiteral("Click or press T to switch back to Cull (Pass-Through) mode.")};
+        }
+        return {QStringLiteral("Currently in Cull (Pass-Through) mode: new slice lines cut all the way across other lines."),
+                QStringLiteral("Click or press T to switch to Stop-at-Path mode for T-junction cuts.")};
+    case ActionId::SliceEraser:
+        return {QStringLiteral("Remove unwanted cut segments during Slice Planning."),
+                QStringLiteral("Click a segment between two intersections to remove just that span, or Shift+Click to erase the entire line.")};
+    case ActionId::AiAutoSlice:
+        return {QStringLiteral("Ask your configured AI vision agent to detect UI sections and propose clean slice lines automatically."),
+                QStringLiteral("You can tweak, add, or erase any proposed line before pressing Apply Cuts (Enter).")};
+    case ActionId::ApplyCuts:
+        return {QStringLiteral("Finalize your planned slice lines and cut the screenshot into independent movable chunks."),
+                QStringLiteral("Press Ctrl+Z anytime if you want to step back into Slice Planning.")};
+    case ActionId::ToggleGhost:
+        return {QStringLiteral("Put the selected chunk in Ghost mode so it can temporarily overlap other chunks while you move it to a new home."),
+                QStringLiteral("Press G again to solidify it—it will snap cleanly into the nearest non-overlapping spot.")};
+    case ActionId::TogglePin:
+        return {QStringLiteral("Pin the selected chunk in place as a solid wall so neighboring slides, swaps, and ripples flow around it."),
+                QStringLiteral("Great for locking a header, nav bar, or sidebar while rearranging cards around it.")};
+    case ActionId::StageChunk:
+        return {QStringLiteral("Park the selected chunk off-canvas in the Staging Tray on the right to clear room while rearranging."),
+                QStringLiteral("Click its thumbnail card in the Staging Tray whenever you're ready to drop it back in.")};
+    case ActionId::DuplicateChunk:
+        return {QStringLiteral("Clone the selected chunk beside itself without overlapping existing pieces."),
+                QStringLiteral("Handy for mocking up extra cards, list rows, or toolbar buttons.")};
+    case ActionId::DeleteChunk:
+        return {QStringLiteral("Remove the selected chunk and leave an empty hole on the canvas."),
+                QStringLiteral("Slide another chunk into the hole or use AI Fill / Slot (F) to generate new UI inside it.")};
+    case ActionId::EdgeAlignCycle:
+        return {QStringLiteral("Cycle the selected chunk's flush alignment (Top/Middle/Bottom or Left/Center/Right) against its touching neighbor."),
+                QStringLiteral("Press A repeatedly to step through alignment anchors.")};
+    case ActionId::WeldChunks:
+        return {QStringLiteral("Merge 2 or more selected touching chunks back into one solid piece (when their combined bounds form a rectangle)."),
+                QStringLiteral("Shift+Click touching chunks, then press W to weld them.")};
+    case ActionId::RippleBand:
+        return {QStringLiteral("Insert or close vertical/horizontal space across an entire row or column of chunks at once."),
+                QStringLiteral("Drag on the canvas to push everything below or beside together; press B again to flip Horizontal/Vertical.")};
+    case ActionId::ResetChunk:
+        return {QStringLiteral("Snap the selected chunk back to its original captured position (pushing or ghosting cleanly if occupied)."),
+                {}};
+    case ActionId::ToggleDiffOutlines:
+        return {QStringLiteral("Show dashed outlines at every moved chunk's original position so changes are obvious at a glance."),
+                QStringLiteral("You can optionally include diff outlines on export in Settings.")};
+    case ActionId::AiFill:
+        return {QStringLiteral("Generate or replace UI inside a selected chunk, or drag an empty hole/slot on the canvas and describe what to build."),
+                QStringLiteral("Example prompt: \"insert a gear settings button matching this dark theme\". Use , and . to compare variants.")};
+    case ActionId::MarkupSelect:
+        return {QStringLiteral("Select, move, or delete annotations on the Markup layer without touching your image chunks."),
+                QStringLiteral("Press Delete to remove a selected annotation.")};
+    case ActionId::MarkupPencil:
+        return {QStringLiteral("Freehand sketch on the Markup layer to circle areas or sketch quick ideas."),
+                QStringLiteral("Choosing any markup tool automatically switches to the Markup layer so chunks stay safe.")};
+    case ActionId::MarkupArrow:
+        return {QStringLiteral("Draw crisp directional callout arrows on the Markup layer to point coding agents at changes."),
+                {}};
+    case ActionId::MarkupRect:
+        return {QStringLiteral("Draw rectangle highlight boxes on the Markup layer."),
+                QStringLiteral("Toggle Fill Shapes below for translucent tinted boxes.")};
+    case ActionId::MarkupEllipse:
+        return {QStringLiteral("Draw circles and ellipses on the Markup layer to highlight buttons or badges."),
+                {}};
+    case ActionId::MarkupLine:
+        return {QStringLiteral("Draw straight divider or guide lines on the Markup layer."),
+                {}};
+    case ActionId::MarkupText:
+        return {QStringLiteral("Click on the canvas to place a crisp text instruction note for your coding agent."),
+                {}};
+    case ActionId::MarkupBadge:
+        return {QStringLiteral("Click to drop auto-numbered callout badges (1, 2, 3…) on the Markup layer."),
+                QStringLiteral("Pair numbered badges with Layout Notes so an agent can follow steps in exact order.")};
+    case ActionId::MarkupEraser:
+        return {QStringLiteral("Click any annotation on the Markup layer to erase it without affecting image chunks."),
+                {}};
+    case ActionId::SaveSession:
+        return {QStringLiteral("Save your current .decoupage session now (sessions also auto-save automatically after edits)."),
+                {}};
+    case ActionId::SaveRevision:
+        return {QStringLiteral("Snapshot the current layout as an immutable Revision so you can compare A/B options later."),
+                QStringLiteral("Right-click any revision pill in the footer to rename, update, or delete it.")};
+    case ActionId::PrevRevision:
+        return {QStringLiteral("Switch to the previous saved Layout Revision."),
+                {}};
+    case ActionId::NextRevision:
+        return {QStringLiteral("Switch to the next saved Layout Revision."),
+                {}};
+    case ActionId::PrevVariant:
+        return {QStringLiteral("Switch the selected chunk to its previous AI-generated variant (or original image)."),
+                {}};
+    case ActionId::NextVariant:
+        return {QStringLiteral("Switch the selected chunk to its next AI-generated variant."),
+                {}};
+    case ActionId::Undo:
+        return {QStringLiteral("Undo the last slice, chunk move, AI fill, or markup edit."),
+                {}};
+    case ActionId::Redo:
+        return {QStringLiteral("Redo the previously undone edit."),
+                {}};
+    case ActionId::CopyImage:
+        return {QStringLiteral("Copy the assembled screenshot (chunks + markup) as a single PNG straight to your clipboard."),
+                QStringLiteral("Paste directly into your AI coding agent or chat window.")};
+    case ActionId::QuickExport:
+        return {QStringLiteral("Save the assembled PNG straight to your default export folder (no dialog needed)."),
+                QStringLiteral("Click the small dropdown arrow beside Export for Save As… or Export Individual Slices…")};
+    case ActionId::ZoomIn:
+        return {QStringLiteral("Zoom in on the canvas (you can also use Ctrl+Scroll wheel)."),
+                {}};
+    case ActionId::ZoomOut:
+        return {QStringLiteral("Zoom out to see more of a tall scrolling screenshot (or Ctrl+Scroll wheel)."),
+                {}};
+    case ActionId::ZoomFit:
+        return {QStringLiteral("Fit the entire screenshot cleanly inside the canvas viewport."),
+                {}};
+    case ActionId::Zoom100:
+        return {QStringLiteral("Reset zoom to 100% pixel-for-pixel view."),
+                {}};
+    case ActionId::OpenSettings:
+        return {QStringLiteral("Configure Export folder & backdrop, Motion/Wiggle feel, AI Providers & Models, and Keybindings."),
+                {}};
+    default:
+        return {{}, {}};
+    }
+}
+
+QString toolStatusHint(EditorTool tool, bool slicedPhase, bool stopCutMode)
+{
+    switch (tool) {
+    case EditorTool::SliceH:
+        if (!slicedPhase) {
+            return QStringLiteral("H-Slice (%1): Click to place horizontal cut · Drag line to adjust · T toggles Cull/Stop · Enter applies cuts")
+                .arg(stopCutMode ? QStringLiteral("Stop-at-Path") : QStringLiteral("Cull"));
+        }
+        return QStringLiteral("H-Slice (Re-Split): Click inside any chunk to split it horizontally");
+    case EditorTool::SliceV:
+        if (!slicedPhase) {
+            return QStringLiteral("V-Slice (%1): Click to place vertical cut · Drag line to adjust · T toggles Cull/Stop · Enter applies cuts")
+                .arg(stopCutMode ? QStringLiteral("Stop-at-Path") : QStringLiteral("Cull"));
+        }
+        return QStringLiteral("V-Slice (Re-Split): Click inside any chunk to split it vertically");
+    case EditorTool::SliceEraser:
+        return QStringLiteral("Slice Eraser: Click a cut segment to remove it · Shift+Click removes the full line");
+    case EditorTool::SelectMove:
+        return slicedPhase
+            ? QStringLiteral("Move: Click chunk · Arrows slide/leap · Shift+Arrows swap · Ctrl+Arrows nudge · G Ghost · P Pin · S Stage")
+            : QStringLiteral("Move: Switch to H-Slice (H) or V-Slice (V) to plan cuts, then press Enter to cut into chunks");
+    case EditorTool::RippleH:
+        return QStringLiteral("Ripple H: Drag vertically on the canvas to open or close space across all chunks below · Press B for Ripple V");
+    case EditorTool::RippleV:
+        return QStringLiteral("Ripple V: Drag horizontally on the canvas to open or close space across all chunks beside · Press B for Ripple H");
+    case EditorTool::AiSlot:
+        return QStringLiteral("AI Fill / Slot: Click a chunk or drag an empty hole/slot on the canvas to prompt AI generation");
+    case EditorTool::MarkupSelect:
+        return QStringLiteral("Markup Select: Click an annotation to move it · Delete removes selected · Tab returns to Chunks");
+    case EditorTool::MarkupPencil:
+        return QStringLiteral("Markup Pencil: Drag to sketch freely on the Markup layer · Tab returns to Chunks");
+    case EditorTool::MarkupArrow:
+        return QStringLiteral("Markup Arrow: Drag from start to target to place a callout arrow · Tab returns to Chunks");
+    case EditorTool::MarkupRect:
+        return QStringLiteral("Markup Rectangle: Drag to highlight an area · Toggle Fill Shapes for tinted boxes");
+    case EditorTool::MarkupEllipse:
+        return QStringLiteral("Markup Ellipse: Drag to circle an area on the Markup layer");
+    case EditorTool::MarkupLine:
+        return QStringLiteral("Markup Line: Drag to draw a straight line on the Markup layer");
+    case EditorTool::MarkupText:
+        return QStringLiteral("Markup Text: Click anywhere on the canvas to add a text note");
+    case EditorTool::MarkupBadge:
+        return QStringLiteral("Markup Badge: Click to place numbered callout badges (1, 2, 3…)");
+    case EditorTool::MarkupEraser:
+        return QStringLiteral("Markup Eraser: Click any markup annotation to erase it");
+    }
+    return QStringLiteral("Ready · Tab toggles Chunks/Markup · Space+Drag pans · F1 opens Quick Guide");
+}
+
 } // namespace
 
 StoragePaths StoragePaths::defaults()
@@ -232,11 +454,15 @@ MainWindow::MainWindow(const StoragePaths& paths, QWidget* parent)
         syncActionEnablement();
         refreshLayerPanelStyles();
     });
-    connect(m_canvas, &CanvasView::toolChanged, this, [this](EditorTool) {
+    connect(m_canvas, &CanvasView::toolChanged, this, [this](EditorTool tool) {
         syncLayerAndToolButtons();
+        showContextualToolHint(tool);
     });
     connect(m_canvas, &CanvasView::cutModeChanged, this, [this](CutMode) {
         syncCutModeButton();
+        if (m_canvas) {
+            showContextualToolHint(m_canvas->activeTool());
+        }
     });
     connect(m_canvas, &CanvasView::selectionChanged, this, [this](const QVector<int>&) {
         refreshChunkInspector();
@@ -425,6 +651,11 @@ QWidget* MainWindow::buildHeaderBar()
     m_chunksLayerBtn->setIconSize(QSize(16, 16));
     m_chunksLayerBtn->setFocusPolicy(Qt::NoFocus);
     m_chunksLayerBtn->setCursor(Qt::PointingHandCursor);
+    m_chunksLayerBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Chunks Layer"),
+        QStringLiteral("Tab"),
+        QStringLiteral("Slice the screenshot and slide, swap, pin, ghost, or AI-fill image chunks. Markup stays locked out of the way."),
+        QStringLiteral("Picking any Slice or Chunk tool automatically activates this layer.")));
     m_iconBindings.push_back({m_chunksLayerBtn, QStringLiteral("layers-chunks"), 16, false});
 
     m_markupLayerBtn = new QToolButton(m_layerPillFrame);
@@ -435,6 +666,11 @@ QWidget* MainWindow::buildHeaderBar()
     m_markupLayerBtn->setIconSize(QSize(16, 16));
     m_markupLayerBtn->setFocusPolicy(Qt::NoFocus);
     m_markupLayerBtn->setCursor(Qt::PointingHandCursor);
+    m_markupLayerBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Markup Layer"),
+        QStringLiteral("Tab"),
+        QStringLiteral("Draw arrows, boxes, sketches, text notes, and numbered callout badges on top of your layout without accidentally moving chunks."),
+        QStringLiteral("Picking any Markup tool automatically activates this layer.")));
     m_iconBindings.push_back({m_markupLayerBtn, QStringLiteral("layers-markup"), 16, false});
 
     connect(m_chunksLayerBtn, &QToolButton::clicked, this, [this]() {
@@ -477,6 +713,10 @@ QWidget* MainWindow::buildHeaderBar()
     m_recentBtn->setPopupMode(QToolButton::InstantPopup);
     m_recentBtn->setIconSize(QSize(16, 16));
     m_recentBtn->setFocusPolicy(Qt::NoFocus);
+    m_recentBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Open Image or Recent Session"),
+        {},
+        QStringLiteral("Open an existing PNG/JPG, load a saved .decoupage session, paste from clipboard, or resume recent work.")));
     m_recentMenu = new QMenu(m_recentBtn);
     connect(m_recentMenu, &QMenu::aboutToShow, this, &MainWindow::populateRecentMenu);
     m_recentBtn->setMenu(m_recentMenu);
@@ -547,25 +787,40 @@ QWidget* MainWindow::buildHeaderBar()
         QStringLiteral("CaptureFullscreenBtn"),
         QStringLiteral("capture-fullscreen"),
         QStringLiteral("Screen"),
-        QStringLiteral("Capture whole screen (hides editor briefly)"),
+        formatRichToolTip(
+            QStringLiteral("Capture Whole Screen"),
+            {},
+            QStringLiteral("Hides Decoupage briefly and captures your entire focused display immediately.")),
         CaptureMode::Fullscreen);
     addHeaderCaptureBtn(
         QStringLiteral("CaptureWindowBtn"),
         QStringLiteral("capture-window"),
         QStringLiteral("Window"),
-        QStringLiteral("Capture active or picked window (hides editor briefly)"),
+        formatRichToolTip(
+            QStringLiteral("Capture Window"),
+            {},
+            QStringLiteral("Hides Decoupage briefly so you can click any visible window on your workspace to capture it cleanly."),
+            QStringLiteral("Press Esc to cancel.")),
         CaptureMode::Window);
     addHeaderCaptureBtn(
         QStringLiteral("CaptureScrollBtn"),
         QStringLiteral("capture-scroll"),
         QStringLiteral("Full Page"),
-        QStringLiteral("Capture full scrollable page contents beyond viewport (hides editor briefly)"),
+        formatRichToolTip(
+            QStringLiteral("Capture Full Scrollable Page"),
+            {},
+            QStringLiteral("Captures long web pages or scrollable documents beyond what fits on screen using Omarchy's stitcher: 1) Drag a box inside the scrollable page area (or click a window), 2) Scroll to your start position & click Auto ↓ (hands-free) or Scroll ↓ (manual) on the floating bar, 3) Click Done (or press Enter)."),
+            QStringLiteral("Drag inside the browser page content—excluding sticky tabs/toolbars—for cleaner stitching and clearly visible controls.")),
         CaptureMode::Scroll);
     addHeaderCaptureBtn(
         QStringLiteral("CaptureRegionBtn"),
         QStringLiteral("capture-region"),
         QStringLiteral("Region"),
-        QStringLiteral("Capture a selected screen region (hides editor briefly)"),
+        formatRichToolTip(
+            QStringLiteral("Capture Custom Region"),
+            {},
+            QStringLiteral("Hides Decoupage briefly so you can drag a freeform rectangle anywhere on screen."),
+            QStringLiteral("Press Esc to cancel.")),
         CaptureMode::Region);
 
     layout->addWidget(captureFrame);
@@ -588,7 +843,11 @@ QWidget* MainWindow::buildHeaderBar()
     m_copyNotesBtn = new QToolButton(m_headerFrame);
     m_copyNotesBtn->setObjectName(QStringLiteral("CopyNotesBtn"));
     m_copyNotesBtn->setText(QStringLiteral("Notes"));
-    m_copyNotesBtn->setToolTip(QStringLiteral("Copy Layout Notes Summary to Clipboard"));
+    m_copyNotesBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Copy Layout Notes"),
+        {},
+        QStringLiteral("Copies a structured Markdown summary of every moved, deleted, staged, or AI-generated chunk to your clipboard."),
+        QStringLiteral("Paste right below your screenshot so AI coding agents know exact pixel deltas and intent.")));
     m_copyNotesBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_copyNotesBtn->setIconSize(QSize(16, 16));
     m_copyNotesBtn->setFocusPolicy(Qt::NoFocus);
@@ -617,6 +876,19 @@ QWidget* MainWindow::buildHeaderBar()
     m_actionButtons.insert(ActionId::QuickExport, m_exportBtn);
     m_iconBindings.push_back({m_exportBtn, QStringLiteral("export-single"), 16, false});
     layout->addWidget(m_exportBtn);
+
+    m_helpBtn = new QToolButton(m_headerFrame);
+    m_helpBtn->setObjectName(QStringLiteral("HelpGuideBtn"));
+    m_helpBtn->setIconSize(QSize(17, 17));
+    m_helpBtn->setFocusPolicy(Qt::NoFocus);
+    m_helpBtn->setCursor(Qt::PointingHandCursor);
+    m_helpBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Quick Guide & Documentation"),
+        QStringLiteral("F1"),
+        QStringLiteral("Open the built-in step-by-step guide for Capturing (including Full Page Scroll), Slicing, Magnetic Chunks, Markup, AI Fill, and Revisions.")));
+    connect(m_helpBtn, &QToolButton::clicked, this, &MainWindow::openHelpGuideDialog);
+    m_iconBindings.push_back({m_helpBtn, QStringLiteral("help-guide"), 17, false});
+    layout->addWidget(m_helpBtn);
 
     m_settingsBtn = new QToolButton(m_headerFrame);
     m_settingsBtn->setObjectName(QStringLiteral("SettingsCogBtn"));
@@ -863,6 +1135,10 @@ QWidget* MainWindow::buildLeftToolbars()
     m_strokeSlider->setRange(1, 16);
     m_strokeSlider->setValue(3);
     m_strokeSlider->setFocusPolicy(Qt::NoFocus);
+    m_strokeSlider->setToolTip(formatRichToolTip(
+        QStringLiteral("Markup Stroke Width"),
+        {},
+        QStringLiteral("Adjust line thickness (1–16px) for new Pencil, Arrow, Rectangle, Ellipse, and Line annotations.")));
     m_strokeValueLabel = new QLabel(QStringLiteral("3px"), m_markupCard);
     m_strokeValueLabel->setFixedWidth(28);
     m_strokeValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -884,6 +1160,10 @@ QWidget* MainWindow::buildLeftToolbars()
     m_fillToggleBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_fillToggleBtn->setFocusPolicy(Qt::NoFocus);
     m_fillToggleBtn->setCursor(Qt::PointingHandCursor);
+    m_fillToggleBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Fill Markup Shapes"),
+        {},
+        QStringLiteral("When enabled, new Rectangles and Ellipses are drawn with a soft translucent fill tint instead of outline only.")));
     connect(m_fillToggleBtn, &QToolButton::toggled, this, [this](bool on) {
         m_canvas->setActiveLayer(ActiveLayer::Markup);
         m_canvas->setMarkupFilled(on);
@@ -916,6 +1196,10 @@ QWidget* MainWindow::buildRightDock()
 
     m_stagingHeaderLabel = new QLabel(QStringLiteral("STAGING TRAY (0)"), m_rightDockFrame);
     m_stagingHeaderLabel->setObjectName(QStringLiteral("DockSectionHeader"));
+    m_stagingHeaderLabel->setToolTip(formatRichToolTip(
+        QStringLiteral("Staging Tray"),
+        QStringLiteral("S"),
+        QStringLiteral("Temporary parking lot for sliced chunks while you rearrange tight layouts. Click any card below to drop it back onto the canvas.")));
     dockHeader->addWidget(m_stagingHeaderLabel, 1);
 
     m_dockCollapseBtn = new QToolButton(m_rightDockFrame);
@@ -987,6 +1271,10 @@ QWidget* MainWindow::buildRightDock()
     m_opacitySlider->setRange(10, 100);
     m_opacitySlider->setValue(100);
     m_opacitySlider->setFocusPolicy(Qt::NoFocus);
+    m_opacitySlider->setToolTip(formatRichToolTip(
+        QStringLiteral("Chunk Opacity"),
+        QStringLiteral("[ / ]"),
+        QStringLiteral("Adjust transparency of the selected chunk(s) from 10% to 100%—useful for ghost overlays, watermarked reference pieces, or de-emphasizing sections.")));
     m_opacityValueLabel = new QLabel(QStringLiteral("100%"), m_rightDockContent);
     m_opacityValueLabel->setFixedWidth(36);
     m_opacityValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -1020,7 +1308,10 @@ QWidget* MainWindow::buildRightDock()
 
     m_prevVariantBtn = new QToolButton(m_rightDockContent);
     m_prevVariantBtn->setText(QStringLiteral("◀"));
-    m_prevVariantBtn->setToolTip(QStringLiteral("Previous AI Variant (,)"));
+    m_prevVariantBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Previous AI Variant"),
+        QStringLiteral(","),
+        QStringLiteral("Flip the selected chunk back to its previous AI generation or original screenshot pixels.")));
     m_prevVariantBtn->setFixedSize(26, 26);
     m_prevVariantBtn->setFocusPolicy(Qt::NoFocus);
     connect(m_prevVariantBtn, &QToolButton::clicked, this, [this]() {
@@ -1033,7 +1324,10 @@ QWidget* MainWindow::buildRightDock()
 
     m_nextVariantBtn = new QToolButton(m_rightDockContent);
     m_nextVariantBtn->setText(QStringLiteral("▶"));
-    m_nextVariantBtn->setToolTip(QStringLiteral("Next AI Variant (.)"));
+    m_nextVariantBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Next AI Variant"),
+        QStringLiteral("."),
+        QStringLiteral("Cycle forward through alternative AI-generated designs stored on this chunk.")));
     m_nextVariantBtn->setFixedSize(26, 26);
     m_nextVariantBtn->setFocusPolicy(Qt::NoFocus);
     connect(m_nextVariantBtn, &QToolButton::clicked, this, [this]() {
@@ -1045,7 +1339,10 @@ QWidget* MainWindow::buildRightDock()
     m_regenVariantBtn->setText(QStringLiteral("+ Regen"));
     m_regenVariantBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_regenVariantBtn->setIconSize(QSize(13, 13));
-    m_regenVariantBtn->setToolTip(QStringLiteral("Generate AI Variant for selected chunk (F)"));
+    m_regenVariantBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Generate New AI Variant"),
+        QStringLiteral("F"),
+        QStringLiteral("Prompt AI to generate another non-destructive variant for the selected chunk (your original and previous variants are preserved so you can compare them with , and .).")));
     m_regenVariantBtn->setFocusPolicy(Qt::NoFocus);
     m_iconBindings.push_back({m_regenVariantBtn, QStringLiteral("ai-sparkle"), 13, false});
     connect(m_regenVariantBtn, &QToolButton::clicked, this, [this]() {
@@ -1082,9 +1379,25 @@ QWidget* MainWindow::buildRightDock()
     };
 
     m_inspectorPinBtn = makeInspBtn(QStringLiteral("pin"), QStringLiteral("Pin"), ActionId::TogglePin, true);
+    m_inspectorPinBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Pin Chunk"),
+        QStringLiteral("P"),
+        QStringLiteral("Lock the selected chunk in place so other chunks slide and flow around it.")));
     m_inspectorGhostBtn = makeInspBtn(QStringLiteral("ghost"), QStringLiteral("Ghost"), ActionId::ToggleGhost, true);
+    m_inspectorGhostBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Ghost Chunk"),
+        QStringLiteral("G"),
+        QStringLiteral("Allow the selected chunk to temporarily overlap others until you park it in a new spot.")));
     m_inspectorGroupBtn = makeInspBtn(QStringLiteral("group"), QStringLiteral("Group"), ActionId::GroupChunks, true);
+    m_inspectorGroupBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Group / Ungroup Chunks"),
+        QStringLiteral("Ctrl+G"),
+        QStringLiteral("Lock 2 or more selected chunks together so they slide, nudge, and snap as a single rigid unit.")));
     m_inspectorResetBtn = makeInspBtn(QStringLiteral("reset-pos"), QStringLiteral("Reset"), ActionId::ResetChunk, false);
+    m_inspectorResetBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Reset Chunk Position"),
+        QStringLiteral("R"),
+        QStringLiteral("Return the selected chunk to where it was originally sliced from.")));
 
     flagGrid->addWidget(m_inspectorPinBtn, 0, 0);
     flagGrid->addWidget(m_inspectorGhostBtn, 0, 1);
@@ -1135,6 +1448,10 @@ QWidget* MainWindow::buildRevisionsFooter()
     m_workingDraftBtn->setChecked(true);
     m_workingDraftBtn->setFocusPolicy(Qt::NoFocus);
     m_workingDraftBtn->setCursor(Qt::PointingHandCursor);
+    m_workingDraftBtn->setToolTip(formatRichToolTip(
+        QStringLiteral("Working Draft"),
+        {},
+        QStringLiteral("Your live, auto-saved workspace. Switch back here anytime after previewing a saved Layout Revision.")));
     connect(m_workingDraftBtn, &QToolButton::clicked, this, [this]() { switchToRevision(QString()); });
     revRow->addWidget(m_workingDraftBtn);
 
@@ -1176,7 +1493,7 @@ QWidget* MainWindow::buildRevisionsFooter()
     statusRow->setSpacing(6);
 
     m_statusHintLabel = new QLabel(
-        QStringLiteral("Ready · Tab toggles Chunks/Markup · Space+Drag pans canvas"),
+        QStringLiteral("Ready · Tab toggles Chunks/Markup · Space+Drag pans · F1 opens Quick Guide"),
         m_footerFrame);
     m_statusHintLabel->setObjectName(QStringLiteral("StatusHintLabel"));
     m_statusHintLabel->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
@@ -1212,7 +1529,7 @@ QWidget* MainWindow::buildRevisionsFooter()
     m_dismissErrorBtn->setCursor(Qt::PointingHandCursor);
     m_dismissErrorBtn->setVisible(false);
     connect(m_dismissErrorBtn, &QToolButton::clicked, this, [this]() {
-        showStatusHint(QStringLiteral("Ready · Tab toggles Chunks/Markup · Space+Drag pans canvas"));
+        showStatusHint(QStringLiteral("Ready · Tab toggles Chunks/Markup · Space+Drag pans · F1 opens Quick Guide"));
     });
     statusRow->addWidget(m_dismissErrorBtn);
 
@@ -1303,25 +1620,61 @@ QFrame* MainWindow::buildWelcomeOverlay()
     };
 
     addWelcomeBtn(0, 0, QStringLiteral("capture-fullscreen"), QStringLiteral("Whole Screen"),
-                  QStringLiteral("Capture the entire active display"),
+                  formatRichToolTip(
+                      QStringLiteral("Capture Whole Screen"),
+                      {},
+                      QStringLiteral("Hides Decoupage briefly and captures your entire focused display right away.")),
                   [this]() { startInAppCapture(CaptureMode::Fullscreen); }, true);
     addWelcomeBtn(0, 1, QStringLiteral("capture-window"), QStringLiteral("Active / Pick Window"),
-                  QStringLiteral("Pick a window on your workspace to capture"),
+                  formatRichToolTip(
+                      QStringLiteral("Capture Window"),
+                      {},
+                      QStringLiteral("Hides Decoupage briefly so you can click any visible window on your workspace."),
+                      QStringLiteral("Press Esc to cancel.")),
                   [this]() { startInAppCapture(CaptureMode::Window); }, true);
     addWelcomeBtn(1, 0, QStringLiteral("capture-scroll"), QStringLiteral("Full Page (Scroll)"),
-                  QStringLiteral("Capture full scrollable page contents outside the viewport"),
+                  formatRichToolTip(
+                      QStringLiteral("Capture Full Scrollable Page"),
+                      {},
+                      QStringLiteral("Stitches long web pages or tall documents beyond your screen: 1) Drag inside the scrollable page area, 2) Scroll to your start position & click Auto ↓ (hands-free) or Scroll ↓ (manual), 3) Click Done (or press Enter)."),
+                      QStringLiteral("Drag inside page content (excluding browser tabs/toolbars) for cleanest stitching.")),
                   [this]() { startInAppCapture(CaptureMode::Scroll); }, true);
     addWelcomeBtn(1, 1, QStringLiteral("capture-region"), QStringLiteral("Select Region"),
-                  QStringLiteral("Drag a custom rectangle anywhere on screen"),
+                  formatRichToolTip(
+                      QStringLiteral("Capture Custom Region"),
+                      {},
+                      QStringLiteral("Drag a custom rectangle anywhere on screen to open straight in the slicer.")),
                   [this]() { startInAppCapture(CaptureMode::Region); }, true);
     addWelcomeBtn(2, 0, QStringLiteral("capture-clipboard"), QStringLiteral("From Clipboard"),
-                  QStringLiteral("Open PNG image currently on your clipboard"),
+                  formatRichToolTip(
+                      QStringLiteral("Open from Clipboard"),
+                      {},
+                      QStringLiteral("Load the PNG screenshot currently sitting on your Wayland clipboard.")),
                   [this]() { openFromClipboard(); }, false);
     addWelcomeBtn(2, 1, QStringLiteral("capture-open"), QStringLiteral("Open File / Session…"),
-                  QStringLiteral("Open an image file or .decoupage session"),
+                  formatRichToolTip(
+                      QStringLiteral("Open Image or Saved Session"),
+                      {},
+                      QStringLiteral("Choose an existing PNG/JPG/WebP screenshot or reopen a saved .decoupage session folder.")),
                   [this]() { openImageDialog(); }, false);
 
+    auto* welcomeTipRow = new QHBoxLayout();
+    welcomeTipRow->setContentsMargins(0, 2, 0, 0);
+    welcomeTipRow->addStretch(1);
+    auto* guideLinkBtn = new QToolButton(card);
+    guideLinkBtn->setObjectName(QStringLiteral("WelcomeGuideBtn"));
+    guideLinkBtn->setText(QStringLiteral("Quick Guide & Capture Tips (F1)"));
+    guideLinkBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    guideLinkBtn->setIconSize(QSize(14, 14));
+    guideLinkBtn->setFocusPolicy(Qt::NoFocus);
+    guideLinkBtn->setCursor(Qt::PointingHandCursor);
+    connect(guideLinkBtn, &QToolButton::clicked, this, &MainWindow::openHelpGuideDialog);
+    m_iconBindings.push_back({guideLinkBtn, QStringLiteral("help-guide"), 14, false});
+    welcomeTipRow->addWidget(guideLinkBtn);
+    welcomeTipRow->addStretch(1);
+
     v->addLayout(grid);
+    v->addLayout(welcomeTipRow);
     return card;
 }
 
@@ -1351,11 +1704,18 @@ void MainWindow::registerWindowShortcuts()
         connect(sc, &QShortcut::activated, this, [this, act]() { triggerAction(act); });
         m_windowShortcuts.push_back(sc);
     }
+
+    auto* helpShortcut = new QShortcut(QKeySequence(Qt::Key_F1), this);
+    helpShortcut->setContext(Qt::WindowShortcut);
+    connect(helpShortcut, &QShortcut::activated, this, &MainWindow::openHelpGuideDialog);
+    m_windowShortcuts.push_back(helpShortcut);
 }
 
 void MainWindow::refreshShortcutsAndTooltips()
 {
     registerWindowShortcuts();
+
+    const bool stopCutMode = m_canvas && (m_canvas->cutMode() == CutMode::StopAtPath);
 
     for (auto it = m_actionButtons.constBegin(); it != m_actionButtons.constEnd(); ++it) {
         QToolButton* btn = it.value();
@@ -1365,9 +1725,12 @@ void MainWindow::refreshShortcutsAndTooltips()
         const auto meta = KeybindManager::metaForAction(it.key());
         const QKeySequence seq = m_keybinds.binding(it.key());
         const QString baseLabel = meta.has_value() ? meta->label : btn->text();
-        if (!seq.isEmpty()) {
-            btn->setToolTip(QStringLiteral("%1 (%2)")
-                                .arg(baseLabel, seq.toString(QKeySequence::NativeText)));
+        const QString shortcutText = seq.isEmpty() ? QString() : seq.toString(QKeySequence::NativeText);
+        const ActionHelpText help = actionHelpSpec(it.key(), stopCutMode);
+        if (!help.description.isEmpty()) {
+            btn->setToolTip(formatRichToolTip(baseLabel, shortcutText, help.description, help.tip));
+        } else if (!shortcutText.isEmpty()) {
+            btn->setToolTip(QStringLiteral("%1 (%2)").arg(baseLabel, shortcutText));
         } else {
             btn->setToolTip(baseLabel);
         }
@@ -1375,12 +1738,20 @@ void MainWindow::refreshShortcutsAndTooltips()
 
     if (m_saveRevisionBtn) {
         const QKeySequence seq = m_keybinds.binding(ActionId::SaveRevision);
+        const QString sc = seq.isEmpty() ? QString() : seq.toString(QKeySequence::NativeText);
+        const ActionHelpText help = actionHelpSpec(ActionId::SaveRevision, stopCutMode);
         m_saveRevisionBtn->setToolTip(
-            seq.isEmpty()
-                ? QStringLiteral("Snapshot current canvas state as an immutable Revision")
-                : QStringLiteral("Snapshot Layout Revision (%1)")
-                      .arg(seq.toString(QKeySequence::NativeText)));
+            formatRichToolTip(QStringLiteral("Save Layout Revision"), sc, help.description, help.tip));
     }
+}
+
+void MainWindow::showContextualToolHint(EditorTool tool)
+{
+    if (m_statusIsError || !m_canvas) {
+        return;
+    }
+    const bool stopCutMode = (m_canvas->cutMode() == CutMode::StopAtPath);
+    showStatusHint(toolStatusHint(tool, m_docState.slicedPhase, stopCutMode));
 }
 
 void MainWindow::applyThemeAndIcons()
@@ -1697,6 +2068,13 @@ void MainWindow::syncCutModeButton()
             break;
         }
     }
+    const QKeySequence seq = m_keybinds.binding(ActionId::ToggleCutMode);
+    const ActionHelpText help = actionHelpSpec(ActionId::ToggleCutMode, stopMode);
+    btn->setToolTip(formatRichToolTip(
+        stopMode ? QStringLiteral("Stop-at-Path Cut Mode") : QStringLiteral("Cull (Pass-Through) Cut Mode"),
+        seq.isEmpty() ? QString() : seq.toString(QKeySequence::NativeText),
+        help.description,
+        help.tip));
     refreshAllIcons();
 }
 
@@ -2435,6 +2813,14 @@ void MainWindow::startInAppCapture(CaptureMode mode)
         saveCurrentSession();
     }
 
+    if (mode == CaptureMode::Scroll && !confirmScrollCaptureGuide()) {
+        showStatusHint(QStringLiteral("Full Page capture cancelled."));
+        if (m_canvas) {
+            m_canvas->setFocus();
+        }
+        return;
+    }
+
     m_pendingCaptureTitlePrefix = titlePrefix;
     for (QToolButton* btn : std::as_const(m_captureButtons)) {
         if (btn) {
@@ -3054,6 +3440,350 @@ void MainWindow::openSettingsDialog()
 void MainWindow::setSettingsDialogHook(std::function<void()> hook)
 {
     m_settingsDialogHook = std::move(hook);
+}
+
+QDialog* MainWindow::createScrollCaptureGuideDialog(QCheckBox** outDontShowAgain, QWidget* parent)
+{
+    const ThemePalette pal = effectivePalette();
+    const QColor accent = pal.accent.isValid() ? pal.accent : QColor(0x7a, 0xa2, 0xf7);
+
+    auto* dlg = new QDialog(parent ? parent : this);
+    dlg->setObjectName(QStringLiteral("ScrollCaptureGuideDialog"));
+    dlg->setWindowTitle(QStringLiteral("Full Page (Scroll) Capture — 3 Quick Steps"));
+    dlg->setModal(true);
+    dlg->setMinimumWidth(520);
+    dlg->setStyleSheet(styleSheet());
+
+    auto* root = new QVBoxLayout(dlg);
+    root->setContentsMargins(18, 16, 18, 16);
+    root->setSpacing(12);
+
+    auto* headerRow = new QHBoxLayout();
+    headerRow->setSpacing(10);
+    auto* iconLbl = new QLabel(dlg);
+    iconLbl->setPixmap(IconLoader::renderPixmap(QStringLiteral("capture-scroll"), accent, 24));
+    iconLbl->setFixedSize(26, 26);
+    headerRow->addWidget(iconLbl, 0, Qt::AlignTop);
+
+    auto* titleCol = new QVBoxLayout();
+    titleCol->setSpacing(2);
+    auto* titleLbl = new QLabel(QStringLiteral("Full Page (Scroll) Capture"), dlg);
+    titleLbl->setObjectName(QStringLiteral("WelcomeTitleLabel"));
+    titleCol->addWidget(titleLbl);
+    auto* subLbl = new QLabel(
+        QStringLiteral("Decoupage hides briefly and launches Omarchy's scroll stitcher (omasnap). Follow these 3 steps:"),
+        dlg);
+    subLbl->setObjectName(QStringLiteral("MutedMiniLabel"));
+    subLbl->setWordWrap(true);
+    titleCol->addWidget(subLbl);
+    headerRow->addLayout(titleCol, 1);
+    root->addLayout(headerRow);
+
+    auto addStepCard = [&](const QString& num, const QString& heading, const QString& bodyHtml) {
+        auto* card = new QFrame(dlg);
+        card->setProperty("card", true);
+        auto* row = new QHBoxLayout(card);
+        row->setContentsMargins(12, 10, 12, 10);
+        row->setSpacing(10);
+
+        auto* badge = new QLabel(num, card);
+        badge->setAlignment(Qt::AlignCenter);
+        badge->setFixedSize(24, 24);
+        badge->setStyleSheet(
+            QStringLiteral("background-color: %1; color: %2; border-radius: 12px; font-weight: 700;")
+                .arg(accent.name(QColor::HexRgb),
+                     accent.lightnessF() > 0.62 ? QStringLiteral("#11131b")
+                                                : QStringLiteral("#ffffff")));
+        row->addWidget(badge, 0, Qt::AlignTop);
+
+        auto* txt = new QLabel(
+            QStringLiteral("<b>%1</b><br/><span style='color:%2;'>%3</span>")
+                .arg(heading.toHtmlEscaped(),
+                     pal.foreground.name(QColor::HexRgb),
+                     bodyHtml),
+            card);
+        txt->setTextFormat(Qt::RichText);
+        txt->setWordWrap(true);
+        row->addWidget(txt, 1);
+        root->addWidget(card);
+    };
+
+    addStepCard(
+        QStringLiteral("1"),
+        QStringLiteral("Drag a box over the scrollable page area"),
+        QStringLiteral("Drag inside your browser or app viewport (excluding fixed tabs and toolbars) so the floating "
+                       "control bar stays easy to see and sticky headers don't repeat. You can also click a window."));
+    addStepCard(
+        QStringLiteral("2"),
+        QStringLiteral("Scroll into position, then pick Auto ↓ or Scroll ↓"),
+        QStringLiteral("Once selected, the page inside your box goes <b>live</b>. Scroll to your starting point "
+                       "(usually the top), then click <b>Auto ↓</b> on Omarchy's floating bar to auto-scroll to the bottom "
+                       "— or click <b>Scroll ↓</b> to scroll manually with your mouse wheel."));
+    addStepCard(
+        QStringLiteral("3"),
+        QStringLiteral("Click Done (or press Enter)"),
+        QStringLiteral("When the bottom is reached, click <b>Done</b> or press <b>Enter</b>. Decoupage automatically "
+                       "reopens with your full stitched page ready to slice. Press <b>Esc</b> anytime to cancel."));
+
+    auto* dontShow = new QCheckBox(
+        QStringLiteral("Don't show this guide before Full Page capture (you can re-enable it in Help · F1)"),
+        dlg);
+    dontShow->setObjectName(QStringLiteral("ScrollGuideDontShowCheck"));
+    dontShow->setChecked(!m_config.showScrollCaptureGuide);
+    root->addWidget(dontShow);
+    if (outDontShowAgain) {
+        *outDontShowAgain = dontShow;
+    }
+
+    auto* btnRow = new QHBoxLayout();
+    btnRow->addStretch(1);
+    auto* cancelBtn = new QPushButton(QStringLiteral("Cancel"), dlg);
+    auto* startBtn = new QPushButton(QStringLiteral("Start Full Page Capture"), dlg);
+    startBtn->setObjectName(QStringLiteral("StartScrollCaptureBtn"));
+    startBtn->setProperty("primary", true);
+    startBtn->setDefault(true);
+    connect(cancelBtn, &QPushButton::clicked, dlg, &QDialog::reject);
+    connect(startBtn, &QPushButton::clicked, dlg, &QDialog::accept);
+    btnRow->addWidget(cancelBtn);
+    btnRow->addWidget(startBtn);
+    root->addLayout(btnRow);
+
+    return dlg;
+}
+
+bool MainWindow::confirmScrollCaptureGuide()
+{
+    if (isHeadlessOffscreen() || !m_config.showScrollCaptureGuide) {
+        return true;
+    }
+
+    QCheckBox* dontShow = nullptr;
+    std::unique_ptr<QDialog> dlg(createScrollCaptureGuideDialog(&dontShow, this));
+    const int rc = dlg->exec();
+    if (dontShow) {
+        const bool nextShow = !dontShow->isChecked();
+        if (nextShow != m_config.showScrollCaptureGuide) {
+            m_config.showScrollCaptureGuide = nextShow;
+            m_config.saveConfig(m_paths.configPath, m_paths.secretsPath);
+        }
+    }
+    return rc == QDialog::Accepted;
+}
+
+QDialog* MainWindow::createHelpGuideDialog(QWidget* parent)
+{
+    const ThemePalette pal = effectivePalette();
+    const QColor accent = pal.accent.isValid() ? pal.accent : QColor(0x7a, 0xa2, 0xf7);
+    const QString accentHex = accent.name(QColor::HexRgb);
+    const QString mutedHex = pal.foregroundMuted.name(QColor::HexRgb);
+
+    auto key = [this](ActionId id) -> QString {
+        const QKeySequence seq = m_keybinds.binding(id);
+        return seq.isEmpty() ? QStringLiteral("Unbound")
+                             : seq.toString(QKeySequence::NativeText).toHtmlEscaped();
+    };
+
+    auto* dlg = new QDialog(parent ? parent : this);
+    dlg->setObjectName(QStringLiteral("QuickGuideDialog"));
+    dlg->setWindowTitle(QStringLiteral("Quick Guide — Omarchy Image Decoupage"));
+    dlg->resize(680, 540);
+    dlg->setStyleSheet(styleSheet());
+
+    auto* root = new QVBoxLayout(dlg);
+    root->setContentsMargins(16, 14, 16, 14);
+    root->setSpacing(10);
+
+    auto* hdr = new QHBoxLayout();
+    hdr->setSpacing(10);
+    auto* iconLbl = new QLabel(dlg);
+    iconLbl->setPixmap(IconLoader::renderPixmap(QStringLiteral("help-guide"), accent, 24));
+    iconLbl->setFixedSize(26, 26);
+    hdr->addWidget(iconLbl);
+    auto* titleLbl = new QLabel(QStringLiteral("Omarchy Image Decoupage — Quick Guide"), dlg);
+    titleLbl->setObjectName(QStringLiteral("WelcomeTitleLabel"));
+    hdr->addWidget(titleLbl, 1);
+    root->addLayout(hdr);
+
+    auto* tabs = new QTabWidget(dlg);
+    tabs->setObjectName(QStringLiteral("HelpGuideTabs"));
+
+    auto makeGuideTab = [&](const QString& html, QWidget* extraFooterWidget = nullptr) -> QWidget* {
+        auto* page = new QWidget(tabs);
+        auto* v = new QVBoxLayout(page);
+        v->setContentsMargins(12, 10, 12, 10);
+        v->setSpacing(8);
+
+        auto* scroll = new QScrollArea(page);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+
+        auto* inner = new QWidget(scroll);
+        auto* iv = new QVBoxLayout(inner);
+        iv->setContentsMargins(2, 2, 6, 2);
+        iv->setSpacing(8);
+
+        auto* lbl = new QLabel(html, inner);
+        lbl->setTextFormat(Qt::RichText);
+        lbl->setWordWrap(true);
+        lbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        lbl->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        iv->addWidget(lbl);
+        iv->addStretch(1);
+
+        scroll->setWidget(inner);
+        v->addWidget(scroll, 1);
+        if (extraFooterWidget) {
+            v->addWidget(extraFooterWidget);
+        }
+        return page;
+    };
+
+    const QString captureHtml = QStringLiteral(
+        "<h3 style='color:%1;margin-top:0;'>Capturing Screens &amp; Long Pages</h3>"
+        "<p>Use the <b>Screen</b>, <b>Window</b>, <b>Full Page</b>, and <b>Region</b> buttons in the top bar (or your Omarchy bar icon). "
+        "Decoupage hides briefly during capture, then reopens automatically with your new screenshot.</p>"
+        "<ul>"
+        "<li><b>Whole Screen:</b> Instant snapshot of your focused monitor.</li>"
+        "<li><b>Window:</b> Click any visible window on your workspace to capture it cleanly (<b>Esc</b> cancels).</li>"
+        "<li><b>Region:</b> Drag any custom rectangle on screen.</li>"
+        "<li><b>From Clipboard / Open:</b> Paste a PNG from your clipboard or open an existing image / <code>.decoupage</code> session.</li>"
+        "</ul>"
+        "<h3 style='color:%1;'>Full Page (Scroll) Capture — 3 Steps</h3>"
+        "<p style='color:%2;'>Used for tall web pages or scrollable panels that extend beyond your screen (powered by Omarchy's <code>omasnap</code>):</p>"
+        "<ol>"
+        "<li><b>Drag over the scrollable content area</b> — dragging slightly inside the browser page (excluding fixed tabs/toolbars) keeps the floating overlay bar clearly visible and produces cleaner stitches. You can also click a window.</li>"
+        "<li><b>Scroll into position &amp; pick a mode</b> — Once selected, the page inside your box goes live. Scroll to your starting point (usually the top), then click <b>Auto ↓</b> (hands-free auto-scroll to the bottom) or <b>Scroll ↓</b> (scroll manually with your mouse wheel).</li>"
+        "<li><b>Click Done (or press Enter)</b> — Omarchy stitches the full page and Decoupage opens it automatically. Press <b>Esc</b> anytime to cancel.</li>"
+        "</ol>"
+        "<h3 style='color:%1;'>Omarchy Bar Widget Shortcuts</h3>"
+        "<ul>"
+        "<li><b>Left-click bar icon:</b> Open the quick-capture &amp; recent sessions popout (works on top, bottom, left, or right bars).</li>"
+        "<li><b>Middle-click bar icon:</b> Launch your default capture mode immediately.</li>"
+        "<li><b>Right-click bar icon:</b> Open Decoupage Settings directly.</li>"
+        "</ul>")
+        .arg(accentHex, mutedHex);
+
+    auto* showScrollCheck = new QCheckBox(
+        QStringLiteral("Show 3-step guide dialog before starting Full Page (Scroll) capture"), dlg);
+    showScrollCheck->setObjectName(QStringLiteral("HelpShowScrollGuideCheck"));
+    showScrollCheck->setChecked(m_config.showScrollCaptureGuide);
+    connect(showScrollCheck, &QCheckBox::toggled, this, [this](bool on) {
+        m_config.showScrollCaptureGuide = on;
+        m_config.saveConfig(m_paths.configPath, m_paths.secretsPath);
+    });
+    tabs->addTab(makeGuideTab(captureHtml, showScrollCheck), QStringLiteral("Capture"));
+
+    const QString sliceHtml = QStringLiteral(
+        "<h3 style='color:%1;margin-top:0;'>Phase 1: Slice Planning</h3>"
+        "<ul>"
+        "<li><b>H-Slice (<code>%2</code>) / V-Slice (<code>%3</code>):</b> Click on the canvas to drop horizontal or vertical cut lines. Drag any existing line to reposition it.</li>"
+        "<li><b>Cull vs. Stop-at-Path (<code>%4</code>):</b> <i>Cull</i> cuts all the way through other lines; <i>Stop</i> stops cleanly at intersections to form T-junctions.</li>"
+        "<li><b>Slice Eraser (<code>%5</code>):</b> Click a segment between two intersections to remove just that span, or <b>Shift+Click</b> to erase the entire line.</li>"
+        "<li><b>AI Auto-Slice (<code>%6</code>):</b> Ask your AI vision provider to propose UI cut lines automatically.</li>"
+        "<li><b>Apply Cuts (<code>%7</code>):</b> Slices the image into rigid, pixel-exact movable puzzle pieces. Press <b>%8</b> anytime to undo back into Slice Planning.</li>"
+        "</ul>"
+        "<h3 style='color:%1;'>Phase 2: Magnetic Puzzle-Piece Chunks</h3>"
+        "<p style='color:%19;'>Chunks never resize and snap edge-to-edge without overlapping (unless Ghosted).</p>"
+        "<ul>"
+        "<li><b>Slide &amp; Leap (<code>Arrows</code>):</b> Slide the selected chunk cleanly to the next open slot.</li>"
+        "<li><b>Swap (<code>Shift+Arrows</code>):</b> Swap positions directly with an adjacent chunk.</li>"
+        "<li><b>Fine Nudge (<code>Ctrl+Arrows</code> / <code>Ctrl+Alt+Arrows</code>):</b> Nudge smoothly by step size or 1px.</li>"
+        "<li><b>Ghost (<code>%9</code>):</b> Temporarily overlap other chunks while finding a new home; press again to snap solid.</li>"
+        "<li><b>Pin (<code>%10</code>):</b> Lock a chunk as an immovable wall so slides and ripples flow around it.</li>"
+        "<li><b>Stage (<code>%11</code>):</b> Park a chunk off-canvas in the right-side Staging Tray; click its card to restore it.</li>"
+        "<li><b>Delete (<code>%12</code>) / Duplicate (<code>%13</code>):</b> Remove a chunk to leave a fillable hole, or clone it cleanly.</li>"
+        "<li><b>Align (<code>%14</code>) / Weld (<code>%15</code>) / Ripple (<code>%16</code>):</b> Cycle flush alignment, merge touching rectangular chunks, or open/close full-row/column whitespace bands.</li>"
+        "<li><b>Outlines (<code>%17</code>) / Opacity (<code>[</code> / <code>]</code>) / Group (<code>%18</code>):</b> Preview original positions, dim chunks, or move multi-selected chunks as one unit.</li>"
+        "</ul>")
+        .arg(accentHex,
+             key(ActionId::SliceH),
+             key(ActionId::SliceV),
+             key(ActionId::ToggleCutMode),
+             key(ActionId::SliceEraser),
+             key(ActionId::AiAutoSlice),
+             key(ActionId::ApplyCuts),
+             key(ActionId::Undo),
+             key(ActionId::ToggleGhost))
+        .arg(key(ActionId::TogglePin),
+             key(ActionId::StageChunk),
+             key(ActionId::DeleteChunk),
+             key(ActionId::DuplicateChunk),
+             key(ActionId::EdgeAlignCycle),
+             key(ActionId::WeldChunks),
+             key(ActionId::RippleBand),
+             key(ActionId::ToggleDiffOutlines),
+             key(ActionId::GroupChunks))
+        .arg(mutedHex);
+    tabs->addTab(makeGuideTab(sliceHtml), QStringLiteral("Slice & Chunks"));
+
+    const QString markupAiHtml = QStringLiteral(
+        "<h3 style='color:%1;margin-top:0;'>Isolated Two-Layer Editing</h3>"
+        "<p>Press <b><code>%2</code></b> or click the top-left <b>Chunks / Markup</b> pill to switch layers. "
+        "Picking any Markup tool automatically switches to the Markup layer so you never accidentally bump your image chunks.</p>"
+        "<ul>"
+        "<li><b>Tools:</b> Select (<code>0</code>), Pencil (<code>1</code>), Arrow (<code>2</code>), Rectangle (<code>3</code>), Ellipse (<code>4</code>), Line (<code>5</code>), Text (<code>6</code>), Auto-Numbered Callout Badges (<code>7</code>), and Markup Eraser (<code>8</code>).</li>"
+        "<li><b>Navigation:</b> Hold <b>Space + Drag</b> (or middle-drag) to pan; <b>Ctrl + Scroll</b> to zoom; <b>%3</b> fits the whole image.</li>"
+        "</ul>"
+        "<h3 style='color:%1;'>AI Fill, Slots &amp; Variants</h3>"
+        "<ul>"
+        "<li><b>Replace a Chunk or Fill a Hole (<code>%4</code>):</b> Select any chunk and press <b>%4</b>, or activate <b>AI Fill / Slot</b> and drag across an empty hole or blank canvas area.</li>"
+        "<li><b>Custom Prompts:</b> Type what you want—e.g. <i>\"insert a settings cog button that matches this dark toolbar\"</i>—or leave blank for seamless background fill.</li>"
+        "<li><b>Compare AI Variants (<code>%5</code> / <code>%6</code>):</b> Every generation is stored non-destructively on the chunk. Flip between original pixels and multiple AI options using <b>,</b> and <b>.</b> or the right-side Chunk Inspector.</li>"
+        "<li><b>Providers:</b> Automatically discovers your configured Omarchy agents (<b>Antigravity / agy</b>, <b>Claude</b>, <b>Codex</b>) plus optional direct API keys (Gemini Nano Banana, OpenAI, OpenRouter) in <b>Settings (%7)</b>.</li>"
+        "</ul>")
+        .arg(accentHex,
+             key(ActionId::ToggleLayer),
+             key(ActionId::ZoomFit),
+             key(ActionId::AiFill),
+             key(ActionId::PrevVariant),
+             key(ActionId::NextVariant),
+             key(ActionId::OpenSettings));
+    tabs->addTab(makeGuideTab(markupAiHtml), QStringLiteral("Markup & AI"));
+
+    const QString exportHtml = QStringLiteral(
+        "<h3 style='color:%1;margin-top:0;'>Auto-Saved Sessions &amp; Layout Revisions</h3>"
+        "<ul>"
+        "<li><b>Auto-Save:</b> Every capture and edit auto-saves into a <code>.decoupage</code> bundle so you never lose work when closing. Resume anytime from <b>Open</b> or the Omarchy bar popout.</li>"
+        "<li><b>Immutable Revisions (<code>%2</code>):</b> Click <b>+ Save Revision</b> in the bottom strip to snapshot an option (for example, Layout A vs. Layout B). Flip with <b>%3</b> / <b>%4</b> or click pills directly; right-click any pill to rename, update, or delete.</li>"
+        "</ul>"
+        "<h3 style='color:%1;'>Sending Mockups to Coding Agents</h3>"
+        "<ul>"
+        "<li><b>Copy (<code>%5</code>):</b> Copies the full assembled layout + markup as a crisp PNG to your clipboard—just <b>Ctrl+V</b> into your coding agent.</li>"
+        "<li><b>Notes:</b> Copies a compact Markdown summary of every moved, deleted, staged, and AI-filled chunk so the agent sees exact intent alongside your image.</li>"
+        "<li><b>Export (<code>%6</code>):</b> One-click save straight to your default export folder (configured in Settings). Click the dropdown arrow beside <b>Export</b> for <i>Export Single PNG As…</i> or <i>Export Individual Slices to Folder…</i>.</li>"
+        "</ul>")
+        .arg(accentHex,
+             key(ActionId::SaveRevision),
+             key(ActionId::PrevRevision),
+             key(ActionId::NextRevision),
+             key(ActionId::CopyImage),
+             key(ActionId::QuickExport));
+    tabs->addTab(makeGuideTab(exportHtml), QStringLiteral("Revisions & Export"));
+
+    root->addWidget(tabs, 1);
+
+    auto* footer = new QHBoxLayout();
+    auto* settingsBtn = new QPushButton(QStringLiteral("Settings & Keybinds…"), dlg);
+    connect(settingsBtn, &QPushButton::clicked, this, [this, dlg]() {
+        dlg->accept();
+        openSettingsDialog();
+    });
+    auto* closeBtn = new QPushButton(QStringLiteral("Close"), dlg);
+    closeBtn->setProperty("primary", true);
+    closeBtn->setDefault(true);
+    connect(closeBtn, &QPushButton::clicked, dlg, &QDialog::accept);
+    footer->addWidget(settingsBtn);
+    footer->addStretch(1);
+    footer->addWidget(closeBtn);
+    root->addLayout(footer);
+
+    return dlg;
+}
+
+void MainWindow::openHelpGuideDialog()
+{
+    std::unique_ptr<QDialog> dlg(createHelpGuideDialog(this));
+    dlg->exec();
 }
 
 void MainWindow::applyConfigChanges()

@@ -35,13 +35,26 @@ Panel {
     }
 
     readonly property var captureActions: [
-        { id: "region",     mode: "region",     label: "Region",             sub: "Slurp area",    icon: "region" },
-        { id: "window",     mode: "window",     label: "Window",             sub: "Pick window",   icon: "window" },
-        { id: "fullscreen", mode: "fullscreen", label: "Fullscreen",         sub: "Active screen", icon: "fullscreen" },
-        { id: "scroll",     mode: "scroll",     label: "Scroll (Long Page)", sub: "Tall capture",  icon: "scroll" },
-        { id: "clipboard",  mode: "clipboard",  label: "From Clipboard",     sub: "Paste PNG",     icon: "clipboard" },
-        { id: "open",       mode: "open",       label: "Open Image...",      sub: "PNG / session", icon: "open" }
+        { id: "region",     mode: "region",     label: "Region",             sub: "Drag rectangle",       icon: "region",
+          tip: "Region: Drag any custom rectangle on screen. Press Esc to cancel." },
+        { id: "window",     mode: "window",     label: "Window",             sub: "Click a window",       icon: "window",
+          tip: "Window: Click any visible window on your workspace to capture it cleanly. Press Esc to cancel." },
+        { id: "fullscreen", mode: "fullscreen", label: "Fullscreen",         sub: "Active monitor",       icon: "fullscreen",
+          tip: "Fullscreen: Immediately captures your entire focused display and opens it in Decoupage." },
+        { id: "scroll",     mode: "scroll",     label: "Scroll (Long Page)", sub: "Drag → Auto ↓ → Done", icon: "scroll",
+          tip: "Full Page: 1) Drag inside the scrollable page area  2) Scroll to start & click Auto ↓ or Scroll ↓  3) Click Done (Enter)." },
+        { id: "clipboard",  mode: "clipboard",  label: "From Clipboard",     sub: "Paste PNG",            icon: "clipboard",
+          tip: "Clipboard: Opens the PNG image currently on your clipboard straight in Decoupage." },
+        { id: "open",       mode: "open",       label: "Open Image...",      sub: "PNG / .decoupage",     icon: "open",
+          tip: "Open: Choose an existing image file or resume a saved .decoupage session bundle." }
     ]
+
+    readonly property string activeActionTip: {
+        if (cursorActive && cursorIndex >= 0 && cursorIndex < captureActions.length) {
+            return captureActions[cursorIndex].tip;
+        }
+        return "Tip: Hover a capture option for quick steps · Middle-click bar icon for default capture · Press F1 in editor for full guide.";
+    }
 
     // Flat navigable list for keyboard cursor: 6 capture actions + recent sessions + settings.
     readonly property int totalCursorItems: captureActions.length + recentSessions.length + 1
@@ -591,6 +604,29 @@ Panel {
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    BorderSurface {
+                        width: parent.width
+                        implicitHeight: tipText.implicitHeight + Style.space(12)
+                        color: root.surfaceColor
+                        borderSpec: Border.controlSpec("normal", root.foreground, root.accentColor)
+                        radius: Style.cornerRadius
+
+                        Text {
+                            id: tipText
+                            textFormat: Text.PlainText
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: Style.space(8)
+                            anchors.rightMargin: Style.space(8)
+                            text: root.activeActionTip
+                            color: root.dim
+                            font.family: root.fontFamily
+                            font.pixelSize: Style.font.caption
+                            wrapMode: Text.WordWrap
                         }
                     }
 

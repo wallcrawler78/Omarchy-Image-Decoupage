@@ -1,7 +1,10 @@
 #include <QtTest/QtTest>
 
+#include <QButtonGroup>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -16,6 +19,7 @@
 #include <QSet>
 #include <QSignalSpy>
 #include <QSlider>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QToolButton>
 
@@ -85,6 +89,7 @@ private slots:
     void testSaveSessionAsLockSafetySameDirReopenRevisionNamingAndSessionJsonOpen();
     void testErrorStatusSelectableCopyButtonExportFlashAndFriendlyTitle();
     void testInAppCaptureButtonsAndHelperRoundTrip();
+    void testRichTooltipsQuickGuideAndScrollCaptureGuide();
 };
 
 void TestMainWindowSmoke::testOpenImageSliceApplyStageAndRevisionFlow()
@@ -1044,6 +1049,93 @@ void TestMainWindowSmoke::testInAppCaptureButtonsAndHelperRoundTrip()
     QVERIFY(logged.contains(QStringLiteral("--print-path fullscreen")));
     QVERIFY(logged.contains(QStringLiteral("--print-path window")));
     QVERIFY(logged.contains(QStringLiteral("--print-path region")));
+}
+
+void TestMainWindowSmoke::testRichTooltipsQuickGuideAndScrollCaptureGuide()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const StoragePaths paths = makeIsolatedPaths(tmp);
+    MainWindow win(paths);
+    win.resize(1280, 820);
+    win.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+    // Rich tooltips are populated across capture buttons, layers, toolbar actions, and Help button.
+    auto* scrollBtn = win.findChild<QToolButton*>(QStringLiteral("CaptureScrollBtn"));
+    auto* helpBtn = win.helpButton();
+    auto* notesBtn = win.findChild<QToolButton*>(QStringLiteral("CopyNotesBtn"));
+    QToolButton* ghostBtn = win.actionButton(ActionId::ToggleGhost);
+    QToolButton* cutModeBtn = win.actionButton(ActionId::ToggleCutMode);
+    QToolButton* aiFillBtn = win.actionButton(ActionId::AiFill);
+    QVERIFY(scrollBtn && helpBtn && notesBtn && ghostBtn && cutModeBtn && aiFillBtn);
+
+    QVERIFY(scrollBtn->toolTip().contains(QStringLiteral("Auto")));
+    QVERIFY(scrollBtn->toolTip().contains(QStringLiteral("Done")));
+    QVERIFY(helpBtn->toolTip().contains(QStringLiteral("Quick Guide")));
+    QVERIFY(notesBtn->toolTip().contains(QStringLiteral("Markdown")));
+    QVERIFY(ghostBtn->toolTip().contains(QStringLiteral("overlap")));
+    QVERIFY(aiFillBtn->toolTip().contains(QStringLiteral("prompt")));
+    QVERIFY(win.chunksLayerButton()->toolTip().contains(QStringLiteral("Chunks Layer")));
+    QVERIFY(win.markupLayerButton()->toolTip().contains(QStringLiteral("Markup Layer")));
+
+    // ToggleCutMode updates its tooltip dynamically between Cull and Stop-at-Path.
+    QVERIFY(cutModeBtn->toolTip().contains(QStringLiteral("Cull")));
+    QVERIFY(win.triggerAction(ActionId::ToggleCutMode));
+    QVERIFY(cutModeBtn->toolTip().contains(QStringLiteral("Stop-at-Path")));
+
+    // Contextual status bar hint updates when switching tools, but does not clobber active error banner.
+    auto* statusLbl = win.findChild<QLabel*>(QStringLiteral("StatusHintLabel"));
+    QVERIFY(statusLbl != nullptr);
+    win.canvas()->setActiveTool(EditorTool::MarkupBadge);
+    QVERIFY(statusLbl->text().contains(QStringLiteral("Markup Badge")));
+
+    win.reportErrorStatusForTest(QStringLiteral("Simulated error stays visible"));
+    win.canvas()->setActiveTool(EditorTool::MarkupArrow);
+    QVERIFY(statusLbl->text().contains(QStringLiteral("Simulated error stays visible")));
+
+    // Quick Guide dialog has all 4 documentation tabs with zero unreplaced placeholders and persists scroll-guide toggle.
+    std::unique_ptr<QDialog> guideDlg(win.createHelpGuideDialog(&win));
+    QVERIFY(guideDlg != nullptr);
+    auto* tabs = guideDlg->findChild<QTabWidget*>(QStringLiteral("HelpGuideTabs"));
+    QVERIFY(tabs != nullptr);
+    QCOMPARE(tabs->count(), 4);
+    for (int i = 0; i < tabs->count(); ++i) {
+        const auto labels = tabs->widget(i)->findChildren<QLabel*>();
+        QVERIFY(!labels.isEmpty());
+        for (QLabel* lbl : labels) {
+            QVERIFY2(!lbl->text().contains(QStringLiteral("%1"))
+                         && !lbl->text().contains(QStringLiteral("%2"))
+                         && !lbl->text().contains(QStringLiteral("%19")),
+                     qPrintable(lbl->text()));
+        }
+    }
+
+    auto* showScrollCheck = guideDlg->findChild<QCheckBox*>(QStringLiteral("HelpShowScrollGuideCheck"));
+    QVERIFY(showScrollCheck != nullptr);
+    QVERIFY(showScrollCheck->isChecked());
+    showScrollCheck->setChecked(false);
+    QCOMPARE(win.config().showScrollCaptureGuide, false);
+
+    // Reloading config confirms showScrollCaptureGuide persisted cleanly.
+    AppConfig reloaded;
+    QVERIFY(reloaded.loadConfig(paths.configPath, paths.secretsPath));
+    QCOMPARE(reloaded.showScrollCaptureGuide, false);
+
+    // Pre-flight Full Page (Scroll) Capture guide dialog includes all 3 steps and checkbox.
+    QCheckBox* dontShow = nullptr;
+    std::unique_ptr<QDialog> scrollGuide(win.createScrollCaptureGuideDialog(&dontShow, &win));
+    QVERIFY(scrollGuide != nullptr);
+    QVERIFY(dontShow != nullptr);
+    QVERIFY(dontShow->isChecked()); // reflects showScrollCaptureGuide == false
+    QString allScrollText;
+    for (QLabel* lbl : scrollGuide->findChildren<QLabel*>()) {
+        allScrollText += lbl->text() + QLatin1Char('\n');
+    }
+    QVERIFY(allScrollText.contains(QStringLiteral("Auto")));
+    QVERIFY(allScrollText.contains(QStringLiteral("Scroll")));
+    QVERIFY(allScrollText.contains(QStringLiteral("Done")));
 }
 
 QTEST_MAIN(TestMainWindowSmoke)

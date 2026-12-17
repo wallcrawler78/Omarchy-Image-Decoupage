@@ -64,6 +64,7 @@ struct AppConfig {
     CaptureMode defaultCaptureMode = CaptureMode::Region;
     GlobalShortcutAction globalShortcutAction = GlobalShortcutAction::RunDefaultCapture;
     QString globalHyprShortcut = QStringLiteral("SUPER SHIFT, X");
+    bool showScrollCaptureGuide = true;
 
     // AI Agents & Models
     QString autoSlicerProviderId = QStringLiteral("auto");

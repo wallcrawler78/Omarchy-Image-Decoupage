@@ -24,7 +24,9 @@
 class AiPromptPopup;
 class QAbstractButton;
 class QButtonGroup;
+class QCheckBox;
 class QCloseEvent;
+class QDialog;
 class QEvent;
 class QFrame;
 class QHBoxLayout;
@@ -80,6 +82,10 @@ public:
 
     virtual void openSettingsDialog();
     void setSettingsDialogHook(std::function<void()> hook);
+    void openHelpGuideDialog();
+    QDialog* createHelpGuideDialog(QWidget* parent = nullptr);
+    QDialog* createScrollCaptureGuideDialog(QCheckBox** outDontShowAgain = nullptr,
+                                            QWidget* parent = nullptr);
     void applyConfigChanges();
 
     // Accessors for tests and downstream modules
@@ -104,6 +110,7 @@ public:
     QToolButton* revisionButton(const QString& revisionId) const;
     QPushButton* saveRevisionButton() const { return m_saveRevisionBtn; }
     QToolButton* exportButton() const { return m_exportBtn; }
+    QToolButton* helpButton() const { return m_helpBtn; }
     QSlider* opacitySlider() const { return m_opacitySlider; }
     void reportErrorStatusForTest(const QString& rawError);
 
@@ -140,6 +147,8 @@ private:
                                         int iconPx = 18);
     void registerWindowShortcuts();
     void refreshShortcutsAndTooltips();
+    void showContextualToolHint(EditorTool tool);
+    bool confirmScrollCaptureGuide();
     void applyThemeAndIcons();
     void refreshLayerPanelStyles();
     void refreshAllIcons();
@@ -228,6 +237,7 @@ private:
     QAction* m_exportQuickAction = nullptr;
     QAction* m_exportAsAction = nullptr;
     QAction* m_exportSlicesAction = nullptr;
+    QToolButton* m_helpBtn = nullptr;
     QToolButton* m_settingsBtn = nullptr;
 
     // Left split toolbar panels

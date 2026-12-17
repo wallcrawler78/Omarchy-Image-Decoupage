@@ -218,6 +218,7 @@ void TestThemeAndIcons::testAllBespokeIconsRender()
         QStringLiteral("callout-badge"),
         QStringLiteral("markup-eraser"),
         QStringLiteral("settings-cog"),
+        QStringLiteral("help-guide"),
         QStringLiteral("revisions"),
         QStringLiteral("copy"),
         QStringLiteral("copy-notes"),
