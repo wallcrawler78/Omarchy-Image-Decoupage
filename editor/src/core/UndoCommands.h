@@ -38,12 +38,16 @@ public:
 
     const DocumentState& beforeState() const { return m_before; }
     const DocumentState& afterState() const { return m_after; }
+    bool lastWasReplay() const { return m_lastWasReplay; }
+    virtual bool isRevisionSwitch() const { return false; }
 
 private:
     DocumentState& m_target;
     DocumentState m_before;
     DocumentState m_after;
     ChangeCallback m_onChanged;
+    bool m_executedOnce = false;
+    bool m_lastWasReplay = false;
 };
 
 class ApplySlicesCommand : public StateSnapshotCommand {
@@ -134,4 +138,6 @@ public:
                           ChangeCallback onChanged = {},
                           const QString& text = QStringLiteral("Switch Revision"),
                           QUndoCommand* parent = nullptr);
+
+    bool isRevisionSwitch() const override { return true; }
 };

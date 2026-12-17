@@ -69,6 +69,10 @@ private slots:
     void testSplitToolbarAutoLayerSwitch();
     void testAutoSaveAndExportToTempFolder();
     void testAiPromptPopupAndImmutableRevisionFork();
+    void testDeleteViewedRevisionPreservesWorkingDraftAndGuardsUndo();
+    void testUndoRedoAfterImmutableRevisionEditDoesNotDuplicateDraft();
+    void testClickingActiveLayerAndRevisionPillsKeepsThemChecked();
+    void testAiFillContextAndMaskAlignmentOutsideExportBounds();
 };
 
 void TestMainWindowSmoke::testOpenImageSliceApplyStageAndRevisionFlow()
@@ -420,6 +424,273 @@ void TestMainWindowSmoke::testAiPromptPopupAndImmutableRevisionFork()
     QTest::keyClick(popup->promptInput(), Qt::Key_Escape);
     QCOMPARE(cancelSpy.count(), 1);
     QVERIFY(!popup->isVisible());
+}
+
+void TestMainWindowSmoke::testDeleteViewedRevisionPreservesWorkingDraftAndGuardsUndo()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString pngPath = tmp.filePath(QStringLiteral("delete_rev.png"));
+    QVERIFY(makeTestQuadrantImage(QSize(200, 160)).save(pngPath, "PNG"));
+
+    MainWindow win(makeIsolatedPaths(tmp));
+    win.resize(1200, 760);
+    win.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&win));
+    QVERIFY(win.openImageFile(pngPath));
+
+    QVERIFY(win.triggerAction(ActionId::SliceV));
+    const QPoint centerW = win.canvas()->canvasToWidget(QPointF(100.0, 80.0)).toPoint();
+    QTest::mouseClick(win.canvas(), Qt::LeftButton, Qt::NoModifier, centerW);
+    QVERIFY(win.triggerAction(ActionId::ApplyCuts));
+
+    const int leftId = findChunkIdByOriginalPos(win.session().workingDraft.chunks, QPoint(0, 0));
+    QVERIFY(leftId > 0);
+    const QPoint rev1Pos = win.session().workingDraft.chunks.find(leftId)->pos;
+    const QString rev1Id = win.saveRevision(QStringLiteral("Rev 1"));
+    QVERIFY(!rev1Id.isEmpty());
+
+    // Mutate Working Draft so it diverges distinctly from Rev 1
+    win.canvas()->selectChunks({leftId});
+    QVERIFY(win.triggerAction(ActionId::MoveRight));
+    const QPoint draftPos = win.session().workingDraft.chunks.find(leftId)->pos;
+    QVERIFY(draftPos != rev1Pos);
+
+    // View Rev 1, then delete the currently viewed revision
+    QVERIFY(win.switchToRevision(rev1Id));
+    QCOMPARE(win.session().viewedRevisionId, rev1Id);
+    QCOMPARE(win.documentState().chunks.find(leftId)->pos, rev1Pos);
+
+    QVERIFY(win.deleteRevisionById(rev1Id));
+    QVERIFY(win.session().viewedRevisionId.isEmpty());
+    QCOMPARE(win.documentState().chunks.find(leftId)->pos, draftPos);
+    QCOMPARE(win.session().workingDraft.chunks.find(leftId)->pos, draftPos);
+
+    // Save session and verify persisted workingDraft was NOT overwritten by deleted Rev 1
+    QVERIFY(win.saveCurrentSession());
+    QString err;
+    const auto reloaded = SessionStore::loadSession(win.session().sessionDir, &err);
+    QVERIFY2(reloaded.has_value(), qPrintable(err));
+    QCOMPARE(reloaded->workingDraft.chunks.find(leftId)->pos, draftPos);
+
+    // Stale SwitchRevisionCommand entries referencing deleted rev1Id must never revive it
+    QVERIFY(win.triggerAction(ActionId::Undo));
+    QVERIFY(win.session().viewedRevisionId.isEmpty());
+    QCOMPARE(win.documentState().chunks.find(leftId)->pos, draftPos);
+
+    QVERIFY(win.triggerAction(ActionId::Redo));
+    QVERIFY(win.session().viewedRevisionId.isEmpty());
+    QCOMPARE(win.documentState().chunks.find(leftId)->pos, draftPos);
+    QCOMPARE(win.session().workingDraft.chunks.find(leftId)->pos, draftPos);
+}
+
+void TestMainWindowSmoke::testUndoRedoAfterImmutableRevisionEditDoesNotDuplicateDraft()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString pngPath = tmp.filePath(QStringLiteral("undo_redo_fork.png"));
+    QVERIFY(makeTestQuadrantImage(QSize(200, 160)).save(pngPath, "PNG"));
+
+    MainWindow win(makeIsolatedPaths(tmp));
+    win.resize(1200, 760);
+    win.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&win));
+    QVERIFY(win.openImageFile(pngPath));
+
+    QVERIFY(win.triggerAction(ActionId::SliceV));
+    const QPoint centerW = win.canvas()->canvasToWidget(QPointF(100.0, 80.0)).toPoint();
+    QTest::mouseClick(win.canvas(), Qt::LeftButton, Qt::NoModifier, centerW);
+    QVERIFY(win.triggerAction(ActionId::ApplyCuts));
+
+    const int leftId = findChunkIdByOriginalPos(win.session().workingDraft.chunks, QPoint(0, 0));
+    QVERIFY(leftId > 0);
+    const QString rev1Id = win.saveRevision(QStringLiteral("Rev 1"));
+    QVERIFY(!rev1Id.isEmpty());
+
+    // Make Working Draft dirty before viewing Rev 1
+    win.canvas()->selectChunks({leftId});
+    QVERIFY(win.triggerAction(ActionId::MoveLeft));
+    QVERIFY(win.session().workingDraftDirty);
+
+    // Switch to Rev 1 and edit via CanvasView (StageChunk) -> forks ONCE with 1 auto-draft
+    QVERIFY(win.switchToRevision(rev1Id));
+    QCOMPARE(win.session().viewedRevisionId, rev1Id);
+    win.canvas()->selectChunks({leftId});
+    QVERIFY(win.triggerAction(ActionId::StageChunk));
+    QVERIFY(win.session().viewedRevisionId.isEmpty());
+    QCOMPARE(win.session().revisions.size(), 2);
+
+    int autoDraftCount = 0;
+    for (const LayoutRevision& rev : win.session().revisions) {
+        if (rev.isAutoDraft) {
+            ++autoDraftCount;
+        }
+    }
+    QCOMPARE(autoDraftCount, 1);
+
+    // Repeated Undo -> Redo via both triggerAction and QUndoStack must create 0 duplicate Drafts
+    for (int i = 0; i < 2; ++i) {
+        QVERIFY(win.triggerAction(ActionId::Undo));
+        QCOMPARE(win.session().viewedRevisionId, rev1Id);
+        QCOMPARE(win.documentState().chunks.find(leftId)->staged, false);
+
+        QVERIFY(win.triggerAction(ActionId::Redo));
+        QVERIFY(win.session().viewedRevisionId.isEmpty());
+        QCOMPARE(win.documentState().chunks.find(leftId)->staged, true);
+    }
+
+    win.undoStack()->undo();
+    QCOMPARE(win.session().viewedRevisionId, rev1Id);
+    win.undoStack()->redo();
+    QVERIFY(win.session().viewedRevisionId.isEmpty());
+    QCOMPARE(win.documentState().chunks.find(leftId)->staged, true);
+
+    // Also test a MainWindow-originated edit (inspector opacity) while viewing Rev 1
+    QVERIFY(win.switchToRevision(rev1Id));
+    win.canvas()->selectChunks({leftId});
+    QSlider* opSlider = win.opacitySlider();
+    QVERIFY(opSlider && opSlider->isEnabled());
+    opSlider->setValue(50);
+    QVERIFY(win.session().viewedRevisionId.isEmpty());
+
+    const int revsAfterMainWindowEdit = win.session().revisions.size();
+    win.undoStack()->undo();
+    QCOMPARE(win.session().viewedRevisionId, rev1Id);
+    win.undoStack()->redo();
+    QVERIFY(win.session().viewedRevisionId.isEmpty());
+    QVERIFY(qAbs(win.documentState().chunks.find(leftId)->opacity - 0.5) < 0.01);
+    QCOMPARE(win.session().revisions.size(), revsAfterMainWindowEdit);
+
+    autoDraftCount = 0;
+    for (const LayoutRevision& rev : win.session().revisions) {
+        if (rev.isAutoDraft) {
+            ++autoDraftCount;
+        }
+    }
+    QCOMPARE(autoDraftCount, 2);
+}
+
+void TestMainWindowSmoke::testClickingActiveLayerAndRevisionPillsKeepsThemChecked()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString pngPath = tmp.filePath(QStringLiteral("pills.png"));
+    QVERIFY(makeTestQuadrantImage(QSize(160, 120)).save(pngPath, "PNG"));
+
+    MainWindow win(makeIsolatedPaths(tmp));
+    win.resize(1200, 760);
+    win.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&win));
+    QVERIFY(win.openImageFile(pngPath));
+
+    QToolButton* chunksBtn = win.chunksLayerButton();
+    QToolButton* markupBtn = win.markupLayerButton();
+    QVERIFY(chunksBtn && markupBtn);
+
+    // Click already-checked Chunks pill -> remains checked
+    QVERIFY(chunksBtn->isChecked());
+    QTest::mouseClick(chunksBtn, Qt::LeftButton);
+    QVERIFY(chunksBtn->isChecked());
+    QVERIFY(!markupBtn->isChecked());
+
+    // Switch to Markup pill and click it again -> remains checked
+    QTest::mouseClick(markupBtn, Qt::LeftButton);
+    QVERIFY(markupBtn->isChecked());
+    QVERIFY(!chunksBtn->isChecked());
+    QTest::mouseClick(markupBtn, Qt::LeftButton);
+    QVERIFY(markupBtn->isChecked());
+    QVERIFY(!chunksBtn->isChecked());
+
+    // Revision pills: click already-checked Working Draft pill -> remains checked
+    QToolButton* draftBtn = win.workingDraftButton();
+    QVERIFY(draftBtn && draftBtn->isChecked());
+    QTest::mouseClick(draftBtn, Qt::LeftButton);
+    QVERIFY(draftBtn->isChecked());
+
+    const QString rev1Id = win.saveRevision(QStringLiteral("Rev 1"));
+    QVERIFY(!rev1Id.isEmpty());
+    QToolButton* rev1Btn = win.revisionButton(rev1Id);
+    QVERIFY(rev1Btn);
+
+    QTest::mouseClick(rev1Btn, Qt::LeftButton);
+    QCOMPARE(win.session().viewedRevisionId, rev1Id);
+    rev1Btn = win.revisionButton(rev1Id);
+    QVERIFY(rev1Btn);
+    QVERIFY(rev1Btn->isChecked());
+    QVERIFY(!draftBtn->isChecked());
+
+    // Click already-checked Rev 1 pill -> remains checked
+    QTest::mouseClick(rev1Btn, Qt::LeftButton);
+    QCOMPARE(win.session().viewedRevisionId, rev1Id);
+    rev1Btn = win.revisionButton(rev1Id);
+    QVERIFY(rev1Btn && rev1Btn->isChecked());
+    QVERIFY(!draftBtn->isChecked());
+}
+
+void TestMainWindowSmoke::testAiFillContextAndMaskAlignmentOutsideExportBounds()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString pngPath = tmp.filePath(QStringLiteral("ai_bounds.png"));
+    QVERIFY(makeTestQuadrantImage(QSize(200, 160)).save(pngPath, "PNG"));
+
+    MainWindow win(makeIsolatedPaths(tmp));
+    win.config().backdropMode = ExportBackdropMode::ThemeSurface;
+    win.config().boundsMode = ExportBoundsMode::AutoTrim;
+    win.config().exportMarginPx = 16;
+    win.resize(1200, 760);
+    win.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&win));
+    QVERIFY(win.openImageFile(pngPath));
+
+    QVERIFY(win.triggerAction(ActionId::SliceV));
+    const QPoint centerW = win.canvas()->canvasToWidget(QPointF(100.0, 80.0)).toPoint();
+    QTest::mouseClick(win.canvas(), Qt::LeftButton, Qt::NoModifier, centerW);
+    QVERIFY(win.triggerAction(ActionId::ApplyCuts));
+
+    const ExportOptions opts = Exporter::optionsFromConfig(win.config());
+    const QRect exportBounds = Exporter::computeExportBounds(
+        win.documentState().chunks, win.documentState().markup, win.session().sourceImage.size(), opts);
+    QCOMPARE(exportBounds, QRect(-16, -16, 232, 192));
+
+    // Case 1: Standalone AI slot extending left and above exportBounds (negative x/y)
+    const QRect topLeftSlot(-60, -40, 80, 60);
+    const ChunkFillRequest reqTopLeft =
+        win.buildChunkFillRequest(-1, topLeftSlot, QRect(), QStringLiteral("floating badge"));
+    const QRect expectedTopLeftBounds = exportBounds.united(topLeftSlot);
+    QCOMPARE(expectedTopLeftBounds, QRect(-60, -40, 276, 216));
+    QCOMPARE(reqTopLeft.contextImage.size(), expectedTopLeftBounds.size());
+    QCOMPARE(reqTopLeft.binaryMask.size(), reqTopLeft.contextImage.size());
+
+    const QRect expectedTopLeftMask = topLeftSlot.translated(-expectedTopLeftBounds.topLeft());
+    QCOMPARE(expectedTopLeftMask, QRect(0, 0, 80, 60));
+    QCOMPARE(QColor(reqTopLeft.binaryMask.pixel(0, 0)), QColor(Qt::white));
+    QCOMPARE(QColor(reqTopLeft.binaryMask.pixel(79, 59)), QColor(Qt::white));
+    QCOMPARE(QColor(reqTopLeft.binaryMask.pixel(80, 60)), QColor(Qt::black));
+    // Verify top-left quadrant chunk at canvas (0,0) aligns at (0 - (-60), 0 - (-40)) = (60, 40)
+    QCOMPARE(QColor(reqTopLeft.contextImage.pixel(60, 40)), QColor(0xf7, 0x76, 0x8e));
+
+    // Case 2: Standalone AI slot extending right and below exportBounds
+    const QRect bottomRightSlot(220, 180, 60, 50);
+    const ChunkFillRequest reqBottomRight =
+        win.buildChunkFillRequest(-1, bottomRightSlot, QRect(), QStringLiteral("footer pill"));
+    const QRect expectedBottomRightBounds = exportBounds.united(bottomRightSlot);
+    QCOMPARE(expectedBottomRightBounds, QRect(-16, -16, 296, 246));
+    QCOMPARE(reqBottomRight.contextImage.size(), expectedBottomRightBounds.size());
+    QCOMPARE(reqBottomRight.binaryMask.size(), reqBottomRight.contextImage.size());
+
+    const QRect expectedBottomRightMask =
+        bottomRightSlot.translated(-expectedBottomRightBounds.topLeft());
+    QCOMPARE(expectedBottomRightMask, QRect(236, 196, 60, 50));
+    QCOMPARE(QColor(reqBottomRight.binaryMask.pixel(236, 196)), QColor(Qt::white));
+    QCOMPARE(QColor(reqBottomRight.binaryMask.pixel(295, 245)), QColor(Qt::white));
+    QCOMPARE(QColor(reqBottomRight.binaryMask.pixel(235, 195)), QColor(Qt::black));
+    // Top-left quadrant chunk at canvas (0,0) aligns at (16, 16)
+    QCOMPARE(QColor(reqBottomRight.contextImage.pixel(16, 16)), QColor(0xf7, 0x76, 0x8e));
 }
 
 QTEST_MAIN(TestMainWindowSmoke)

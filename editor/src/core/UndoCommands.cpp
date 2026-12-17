@@ -5,6 +5,7 @@ namespace {
 DocumentState buildAppliedSlicesState(const DocumentState& current, const QImage& sourceImage)
 {
     DocumentState next = current;
+    next.activeRevisionId.clear();
     next.slicedPhase = true;
     next.chunks.applyFromFaces(sourceImage, next.sliceGraph.extractFaces());
     return next;
@@ -14,6 +15,7 @@ DocumentState buildMovedChunksState(const DocumentState& current,
                                     const QMap<int, QPoint>& newPositions)
 {
     DocumentState next = current;
+    next.activeRevisionId.clear();
     next.chunks.applyPositions(newPositions);
     return next;
 }
@@ -21,6 +23,7 @@ DocumentState buildMovedChunksState(const DocumentState& current,
 DocumentState buildEditedSliceGraphState(const DocumentState& current, SliceGraph nextGraph)
 {
     DocumentState next = current;
+    next.activeRevisionId.clear();
     next.sliceGraph = std::move(nextGraph);
     return next;
 }
@@ -28,6 +31,7 @@ DocumentState buildEditedSliceGraphState(const DocumentState& current, SliceGrap
 DocumentState buildMutatedChunksState(const DocumentState& current, ChunkModel nextChunks)
 {
     DocumentState next = current;
+    next.activeRevisionId.clear();
     next.chunks = std::move(nextChunks);
     return next;
 }
@@ -35,6 +39,7 @@ DocumentState buildMutatedChunksState(const DocumentState& current, ChunkModel n
 DocumentState buildMutatedMarkupState(const DocumentState& current, MarkupModel nextMarkup)
 {
     DocumentState next = current;
+    next.activeRevisionId.clear();
     next.markup = std::move(nextMarkup);
     return next;
 }
@@ -57,6 +62,7 @@ StateSnapshotCommand::StateSnapshotCommand(DocumentState& target,
 
 void StateSnapshotCommand::undo()
 {
+    m_lastWasReplay = true;
     m_target = m_before;
     if (m_onChanged) {
         m_onChanged();
@@ -65,6 +71,8 @@ void StateSnapshotCommand::undo()
 
 void StateSnapshotCommand::redo()
 {
+    m_lastWasReplay = m_executedOnce;
+    m_executedOnce = true;
     m_target = m_after;
     if (m_onChanged) {
         m_onChanged();

@@ -1011,6 +1011,7 @@ bool CanvasView::executeAction(ActionId action)
         }
         DocumentState before = *m_state;
         DocumentState after = *m_state;
+        after.activeRevisionId.clear();
         after.slicedPhase = true;
         after.chunks.applyFromFaces(*m_sourceImage, faces);
         if (m_undoStack) {
@@ -1606,9 +1607,11 @@ bool CanvasView::executeAction(ActionId action)
     case ActionId::Undo:
         if (m_undoStack && m_undoStack->canUndo()) {
             cancelInlineTextEdit();
+            m_replayingUndoRedo = true;
             m_undoStack->undo();
             notifyExternalDocumentChange();
             emit documentMutated();
+            m_replayingUndoRedo = false;
             return true;
         }
         return false;
@@ -1616,9 +1619,11 @@ bool CanvasView::executeAction(ActionId action)
     case ActionId::Redo:
         if (m_undoStack && m_undoStack->canRedo()) {
             cancelInlineTextEdit();
+            m_replayingUndoRedo = true;
             m_undoStack->redo();
             notifyExternalDocumentChange();
             emit documentMutated();
+            m_replayingUndoRedo = false;
             return true;
         }
         return false;
@@ -1799,6 +1804,7 @@ void CanvasView::commitSliceMutation(DocumentState before, DocumentState after, 
     if (!m_state) {
         return;
     }
+    after.activeRevisionId.clear();
     if (m_undoStack) {
         m_undoStack->push(new EditSliceGraphCommand(
             *m_state, std::move(before), std::move(after), {}, label));
@@ -1814,6 +1820,7 @@ void CanvasView::commitChunkMutation(DocumentState before, DocumentState after, 
     if (!m_state) {
         return;
     }
+    after.activeRevisionId.clear();
     if (m_undoStack) {
         m_undoStack->push(new MutateChunksCommand(
             *m_state, std::move(before), std::move(after), {}, label));
@@ -1830,6 +1837,7 @@ void CanvasView::commitMarkupMutation(DocumentState before, DocumentState after,
     if (!m_state) {
         return;
     }
+    after.activeRevisionId.clear();
     if (m_undoStack) {
         m_undoStack->push(new MutateMarkupCommand(
             *m_state, std::move(before), std::move(after), {}, label));
@@ -1850,6 +1858,7 @@ void CanvasView::commitDragPositions(const QMap<int, QPoint>& newPositions,
 
     DocumentState before = *m_state;
     DocumentState after = *m_state;
+    after.activeRevisionId.clear();
     if (!after.chunks.applyPositions(newPositions)) {
         return;
     }

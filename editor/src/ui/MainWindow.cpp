@@ -9,6 +9,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QBuffer>
+#include <QButtonGroup>
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QDateTime>
@@ -137,6 +138,37 @@ QImage buildMaskImage(QSize size, const QRect& targetRect)
         p.fillRect(clipped, Qt::white);
     }
     return mask;
+}
+
+bool hasRevisionId(const SessionData& session, const QString& revisionId)
+{
+    if (revisionId.isEmpty()) {
+        return false;
+    }
+    for (const LayoutRevision& rev : session.revisions) {
+        if (rev.id == revisionId) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QColor resolveContextBackdropColor(const QImage& source,
+                                   const ThemePalette& pal,
+                                   const ExportOptions& opts)
+{
+    const QColor surfaceFallback =
+        pal.surface.isValid() ? pal.surface : QColor(0x24, 0x28, 0x3b);
+    switch (opts.backdrop) {
+    case ExportBackdropMode::Transparent:
+        return QColor(0, 0, 0, 0);
+    case ExportBackdropMode::SampledPage:
+        return Exporter::samplePageBackdrop(source, surfaceFallback);
+    case ExportBackdropMode::ThemeSurface:
+    case ExportBackdropMode::SubtleHatched:
+        return surfaceFallback;
+    }
+    return surfaceFallback;
 }
 
 } // namespace
@@ -407,6 +439,11 @@ QWidget* MainWindow::buildHeaderBar()
         m_canvas->setActiveLayer(ActiveLayer::Markup);
         m_canvas->setFocus();
     });
+
+    m_layerBtnGroup = new QButtonGroup(m_layerPillFrame);
+    m_layerBtnGroup->setExclusive(true);
+    m_layerBtnGroup->addButton(m_chunksLayerBtn);
+    m_layerBtnGroup->addButton(m_markupLayerBtn);
 
     pillLayout->addWidget(m_chunksLayerBtn);
     pillLayout->addWidget(m_markupLayerBtn);
@@ -1037,6 +1074,10 @@ QWidget* MainWindow::buildRevisionsFooter()
     connect(m_workingDraftBtn, &QToolButton::clicked, this, [this]() { switchToRevision(QString()); });
     revRow->addWidget(m_workingDraftBtn);
 
+    m_revisionBtnGroup = new QButtonGroup(m_footerFrame);
+    m_revisionBtnGroup->setExclusive(true);
+    m_revisionBtnGroup->addButton(m_workingDraftBtn);
+
     m_revisionsContainer = new QWidget(m_footerFrame);
     m_revisionsLayout = new QHBoxLayout(m_revisionsContainer);
     m_revisionsLayout->setContentsMargins(0, 0, 0, 0);
@@ -1358,11 +1399,12 @@ void MainWindow::syncLayerAndToolButtons()
     const ActiveLayer layer = m_canvas->activeLayer();
     const EditorTool tool = m_canvas->activeTool();
 
-    if (m_chunksLayerBtn) {
-        m_chunksLayerBtn->setChecked(layer == ActiveLayer::Chunks);
-    }
-    if (m_markupLayerBtn) {
-        m_markupLayerBtn->setChecked(layer == ActiveLayer::Markup);
+    if (layer == ActiveLayer::Chunks) {
+        if (m_chunksLayerBtn) {
+            m_chunksLayerBtn->setChecked(true);
+        }
+    } else if (m_markupLayerBtn) {
+        m_markupLayerBtn->setChecked(true);
     }
 
     auto setToolChecked = [this](ActionId act, bool checked) {
@@ -1664,26 +1706,38 @@ void MainWindow::refreshRevisionsStrip()
 
     const QString dirtyMark = m_session.workingDraftDirty ? QStringLiteral(" ●") : QString();
     m_workingDraftBtn->setText(QStringLiteral("Working Draft%1").arg(dirtyMark));
-    m_workingDraftBtn->setChecked(m_session.viewedRevisionId.isEmpty());
-
     for (QToolButton* btn : std::as_const(m_revisionButtons)) {
         if (btn) {
+            if (m_revisionBtnGroup) {
+                m_revisionBtnGroup->removeButton(btn);
+            }
             m_revisionsLayout->removeWidget(btn);
             btn->deleteLater();
         }
     }
     m_revisionButtons.clear();
 
+    bool matchedViewed = m_session.viewedRevisionId.isEmpty();
+    if (matchedViewed) {
+        m_workingDraftBtn->setChecked(true);
+    }
+
     for (const LayoutRevision& rev : m_session.revisions) {
         auto* btn = new QToolButton(m_revisionsContainer);
         btn->setObjectName(QStringLiteral("RevisionPillBtn_%1").arg(rev.id));
         btn->setText(rev.name);
         btn->setCheckable(true);
-        btn->setChecked(m_session.viewedRevisionId == rev.id);
         btn->setFocusPolicy(Qt::NoFocus);
         btn->setCursor(Qt::PointingHandCursor);
         btn->setContextMenuPolicy(Qt::CustomContextMenu);
         btn->setToolTip(QStringLiteral("%1 — right-click to rename, update, or delete").arg(rev.name));
+        if (m_revisionBtnGroup) {
+            m_revisionBtnGroup->addButton(btn);
+        }
+        if (m_session.viewedRevisionId == rev.id) {
+            btn->setChecked(true);
+            matchedViewed = true;
+        }
 
         const QString revId = rev.id;
         connect(btn, &QToolButton::clicked, this, [this, revId]() { switchToRevision(revId); });
@@ -1717,21 +1771,16 @@ void MainWindow::refreshRevisionsStrip()
                     showStatusHint(QStringLiteral("Updated revision snapshot."));
                 }
             } else if (chosen == actDelete) {
-                const bool wasViewing = (m_session.viewedRevisionId == revId);
-                if (SessionStore::deleteRevision(m_session, revId)) {
-                    if (wasViewing) {
-                        switchToRevision(QString());
-                    }
-                    refreshRevisionsStrip();
-                    syncActionEnablement();
-                    m_autoSaveTimer.start();
-                    showStatusHint(QStringLiteral("Deleted revision."));
-                }
+                deleteRevisionById(revId);
             }
         });
 
         m_revisionsLayout->addWidget(btn);
         m_revisionButtons.insert(revId, btn);
+    }
+
+    if (!matchedViewed) {
+        m_workingDraftBtn->setChecked(true);
     }
 
     syncActionEnablement();
@@ -2320,7 +2369,12 @@ bool MainWindow::switchToRevision(const QString& revisionId)
         std::move(after),
         [this]() {
             if (!m_destroying) {
-                m_session.viewedRevisionId = m_docState.activeRevisionId;
+                if (m_docState.activeRevisionId.isEmpty()
+                    || hasRevisionId(m_session, m_docState.activeRevisionId)) {
+                    m_session.viewedRevisionId = m_docState.activeRevisionId;
+                } else {
+                    m_session.viewedRevisionId.clear();
+                }
             }
         },
         label));
@@ -2329,6 +2383,31 @@ bool MainWindow::switchToRevision(const QString& revisionId)
     showStatusHint(revisionId.isEmpty()
                        ? QStringLiteral("Viewing Working Draft")
                        : QStringLiteral("Viewing saved revision (immutable until edited)"));
+    return true;
+}
+
+bool MainWindow::deleteRevisionById(const QString& revisionId)
+{
+    if (revisionId.isEmpty()) {
+        return false;
+    }
+    const bool wasViewing = (m_session.viewedRevisionId == revisionId);
+    if (!SessionStore::deleteRevision(m_session, revisionId)) {
+        return false;
+    }
+
+    if (wasViewing) {
+        m_docState = SessionStore::viewRevision(m_session, QString());
+        syncAfterExternalStateChange();
+    } else {
+        refreshRevisionsStrip();
+        syncActionEnablement();
+    }
+
+    if (!m_session.sessionDir.isEmpty()) {
+        m_autoSaveTimer.start();
+    }
+    showStatusHint(QStringLiteral("Deleted revision."));
     return true;
 }
 
@@ -2484,8 +2563,9 @@ bool MainWindow::currentStateMatchesViewedRevision() const
 
 void MainWindow::onDocumentMutated()
 {
+    const bool replaying = m_canvas && m_canvas->isReplayingUndoRedo();
     if (!m_session.viewedRevisionId.isEmpty()) {
-        if (!currentStateMatchesViewedRevision()) {
+        if (!replaying && !currentStateMatchesViewedRevision()) {
             SessionStore::beginEditFromCurrentView(m_session, m_docState);
             m_docState.activeRevisionId.clear();
         }
@@ -2506,16 +2586,35 @@ void MainWindow::onDocumentMutated()
     }
 }
 
-void MainWindow::onUndoIndexChanged(int)
+void MainWindow::onUndoIndexChanged(int idx)
 {
     if (m_destroying) {
         return;
     }
-    m_session.viewedRevisionId = m_docState.activeRevisionId;
-    if (m_session.viewedRevisionId.isEmpty()) {
-        m_session.workingDraft = m_docState;
-        m_session.workingDraft.activeRevisionId.clear();
+
+    const QUndoCommand* rawCmd = (idx > 0 && idx <= m_undoStack->count())
+        ? m_undoStack->command(idx - 1)
+        : nullptr;
+    const auto* snapCmd = dynamic_cast<const StateSnapshotCommand*>(rawCmd);
+
+    if (snapCmd && !snapCmd->isRevisionSwitch() && !snapCmd->lastWasReplay()
+        && !m_session.viewedRevisionId.isEmpty() && m_docState.activeRevisionId.isEmpty()) {
+        SessionStore::beginEditFromCurrentView(m_session, m_docState);
+        m_docState.activeRevisionId.clear();
+    } else {
+        if (!m_docState.activeRevisionId.isEmpty()
+            && !hasRevisionId(m_session, m_docState.activeRevisionId)) {
+            m_session.viewedRevisionId.clear();
+            m_docState = SessionStore::viewRevision(m_session, QString());
+        } else {
+            m_session.viewedRevisionId = m_docState.activeRevisionId;
+        }
+        if (m_docState.activeRevisionId.isEmpty()) {
+            m_session.workingDraft = m_docState;
+            m_session.workingDraft.activeRevisionId.clear();
+        }
     }
+
     syncAfterExternalStateChange();
 }
 
@@ -2546,6 +2645,7 @@ void MainWindow::unstageChunkFromTray(int chunkId)
 
     DocumentState before = m_docState;
     DocumentState after = m_docState;
+    after.activeRevisionId.clear();
     if (!after.chunks.unstageChunk(
             chunkId, m_session.sourceImage.size(), m_canvas->viewportCenterCanvas())) {
         return;
@@ -2578,6 +2678,7 @@ void MainWindow::commitInspectorOpacity(qreal opacity)
     }
     DocumentState before = m_docState;
     DocumentState after = m_docState;
+    after.activeRevisionId.clear();
     after.chunks.setOpacity(selIds, opacity);
     if (after.chunks == before.chunks) {
         return;
@@ -2621,6 +2722,7 @@ void MainWindow::onAutoSlicerFinished(const AutoSliceProposal& proposal)
 
     DocumentState before = m_docState;
     DocumentState after = m_docState;
+    after.activeRevisionId.clear();
     if (after.sliceGraph.imageSize() != m_session.sourceImage.size()) {
         after.sliceGraph = SliceGraph(m_session.sourceImage.size());
     }
@@ -2667,34 +2769,54 @@ void MainWindow::onAiPromptRequested(int targetChunkId,
     m_aiPopup->openForTarget(targetChunkId, canvasRect, localSubRect, anchorWidget, m_canvas->rect());
 }
 
-void MainWindow::onAiPromptSubmitted(const QString& prompt, const QString& providerId)
+ChunkFillRequest MainWindow::buildChunkFillRequest(int targetChunkId,
+                                                   const QRect& canvasRect,
+                                                   const QRect& localSubRect,
+                                                   const QString& prompt) const
 {
-    if (!m_aiPopup || !m_canvas) {
-        return;
-    }
-    const auto provider = m_providerRegistry->resolveChunkFill(m_config, providerId);
-    if (!provider.has_value()) {
-        showStatusHint(QStringLiteral("Selected AI provider is not available."));
-        return;
-    }
-
-    const int targetChunkId = m_aiPopup->targetChunkId();
-    const QRect canvasRect = m_aiPopup->targetCanvasRect();
-    const QRect localSubRect = m_aiPopup->targetLocalSubRect();
-
     const ThemePalette pal = effectivePalette();
     const ExportOptions opts = Exporter::optionsFromConfig(m_config);
-    const QRect contextBounds = Exporter::computeExportBounds(
-                                    m_docState.chunks, m_docState.markup, m_session.sourceImage.size(), opts)
-                                    .united(canvasRect);
-
-    QImage contextImg = Exporter::renderAssembled(
+    const QRect exportBounds = Exporter::computeExportBounds(
+        m_docState.chunks, m_docState.markup, m_session.sourceImage.size(), opts);
+    const QImage rendered = Exporter::renderAssembled(
         m_docState.chunks, m_docState.markup, m_session.sourceImage, pal, opts);
-    if (contextImg.isNull()) {
-        contextImg = m_session.sourceImage;
+
+    QImage baseImg;
+    QRect baseRect;
+    if (!rendered.isNull() && exportBounds.isValid() && !exportBounds.isEmpty()) {
+        baseImg = rendered;
+        baseRect = QRect(exportBounds.topLeft(), rendered.size());
+    } else if (!m_session.sourceImage.isNull()) {
+        baseImg = m_session.sourceImage;
+        baseRect = QRect(QPoint(0, 0), m_session.sourceImage.size());
     }
-    const QRect maskBounds = contextBounds.isEmpty() ? QRect(QPoint(0, 0), contextImg.size()) : contextBounds;
-    const QRect localMaskRect = canvasRect.translated(-maskBounds.topLeft());
+
+    QRect contextBounds;
+    if (baseRect.isValid() && !baseRect.isEmpty() && canvasRect.isValid() && !canvasRect.isEmpty()) {
+        contextBounds = baseRect.united(canvasRect);
+    } else if (baseRect.isValid() && !baseRect.isEmpty()) {
+        contextBounds = baseRect;
+    } else if (canvasRect.isValid() && !canvasRect.isEmpty()) {
+        contextBounds = canvasRect;
+    }
+
+    QImage contextImg;
+    if (contextBounds.isValid() && !contextBounds.isEmpty()) {
+        if (!baseImg.isNull() && contextBounds == baseRect) {
+            contextImg = baseImg;
+        } else {
+            QImage padded(contextBounds.size(), QImage::Format_ARGB32_Premultiplied);
+            padded.fill(resolveContextBackdropColor(m_session.sourceImage, pal, opts));
+            if (!baseImg.isNull()) {
+                QPainter p(&padded);
+                p.drawImage(baseRect.topLeft() - contextBounds.topLeft(), baseImg);
+            }
+            contextImg = std::move(padded);
+        }
+    }
+
+    const QRect localMaskRect =
+        contextBounds.isValid() ? canvasRect.translated(-contextBounds.topLeft()) : QRect();
 
     ChunkFillRequest req;
     req.targetChunkId = targetChunkId;
@@ -2718,6 +2840,25 @@ void MainWindow::onAiPromptSubmitted(const QString& prompt, const QString& provi
         pal.foreground.name(QColor::HexRgb),
         pal.accent.name(QColor::HexRgb),
     };
+    return req;
+}
+
+void MainWindow::onAiPromptSubmitted(const QString& prompt, const QString& providerId)
+{
+    if (!m_aiPopup || !m_canvas) {
+        return;
+    }
+    const auto provider = m_providerRegistry->resolveChunkFill(m_config, providerId);
+    if (!provider.has_value()) {
+        showStatusHint(QStringLiteral("Selected AI provider is not available."));
+        return;
+    }
+
+    const int targetChunkId = m_aiPopup->targetChunkId();
+    const QRect canvasRect = m_aiPopup->targetCanvasRect();
+    const QRect localSubRect = m_aiPopup->targetLocalSubRect();
+    const ChunkFillRequest req =
+        buildChunkFillRequest(targetChunkId, canvasRect, localSubRect, prompt);
 
     m_canvas->setAiBusyRect(canvasRect);
     showStatusHint(QStringLiteral("Generating AI Fill via %1…").arg(provider->displayName));
@@ -2739,6 +2880,7 @@ void MainWindow::onChunkFillFinished(const ChunkFillResult& result)
 
     DocumentState before = m_docState;
     DocumentState after = m_docState;
+    after.activeRevisionId.clear();
 
     if (result.targetChunkId >= 0) {
         if (!after.chunks.appendChunkVariant(result.targetChunkId, variant)) {

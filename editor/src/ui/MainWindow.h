@@ -23,6 +23,7 @@
 
 class AiPromptPopup;
 class QAbstractButton;
+class QButtonGroup;
 class QCloseEvent;
 class QEvent;
 class QFrame;
@@ -68,6 +69,11 @@ public:
     bool triggerAction(ActionId action);
     QString saveRevision(const QString& name = {});
     bool switchToRevision(const QString& revisionId);
+    bool deleteRevisionById(const QString& revisionId);
+    ChunkFillRequest buildChunkFillRequest(int targetChunkId,
+                                           const QRect& canvasRect,
+                                           const QRect& localSubRect,
+                                           const QString& prompt) const;
 
     virtual void openSettingsDialog();
     void setSettingsDialogHook(std::function<void()> hook);
@@ -194,6 +200,7 @@ private:
     // Header bar widgets
     QFrame* m_headerFrame = nullptr;
     QFrame* m_layerPillFrame = nullptr;
+    QButtonGroup* m_layerBtnGroup = nullptr;
     QToolButton* m_chunksLayerBtn = nullptr;
     QToolButton* m_markupLayerBtn = nullptr;
     QLabel* m_sessionTitleLabel = nullptr;
@@ -249,6 +256,7 @@ private:
     // Bottom Revisions Strip & Status/Zoom Bar
     QFrame* m_footerFrame = nullptr;
     QLabel* m_revisionsIconLabel = nullptr;
+    QButtonGroup* m_revisionBtnGroup = nullptr;
     QToolButton* m_workingDraftBtn = nullptr;
     QWidget* m_revisionsContainer = nullptr;
     QHBoxLayout* m_revisionsLayout = nullptr;

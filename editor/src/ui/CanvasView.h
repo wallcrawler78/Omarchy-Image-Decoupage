@@ -77,6 +77,7 @@ public:
     bool executeAction(ActionId action);
     void notifyExternalDocumentChange();
     void triggerAiResultPopIn(int chunkId, bool isVariantSwap);
+    bool isReplayingUndoRedo() const { return m_replayingUndoRedo; }
 
     ActiveLayer activeLayer() const { return m_activeLayer; }
     void setActiveLayer(ActiveLayer layer);
@@ -304,4 +305,5 @@ private:
     QPointF m_textEditCanvasPos;
     std::optional<int> m_editingMarkupId;
     bool m_closingTextEdit = false;
+    bool m_replayingUndoRedo = false;
 };
