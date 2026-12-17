@@ -8,6 +8,7 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
 #include <optional>
 
 class QNetworkAccessManager;
@@ -83,4 +84,6 @@ private:
 
     QProcess* m_testProc = nullptr;
     QNetworkReply* m_testReply = nullptr;
+    std::uint64_t m_refreshGeneration = 0;
+    std::uint64_t m_testGeneration = 0;
 };

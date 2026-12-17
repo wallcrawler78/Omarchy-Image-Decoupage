@@ -11,6 +11,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -76,6 +77,7 @@ private:
     std::unique_ptr<QTemporaryDir> m_tempDir;
     bool m_running = false;
     bool m_cancelled = false;
+    std::uint64_t m_generation = 0;
     ChunkFillRequest m_request;
     QSize m_targetSize;
     QString m_promptUsed;

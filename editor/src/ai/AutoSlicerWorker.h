@@ -11,6 +11,7 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -64,6 +65,7 @@ private:
     std::unique_ptr<QTemporaryDir> m_tempDir;
     bool m_running = false;
     bool m_cancelled = false;
+    std::uint64_t m_generation = 0;
     QSize m_fullSize;
     double m_scaleX = 1.0;
     double m_scaleY = 1.0;

@@ -113,6 +113,7 @@ private slots:
     void testSubRegionVariantCompositingPreservesOutsidePixels();
     void testSubprocessIsolationPermissionsAndTempDirCleanup();
     void testRefreshAsyncAndHttpLoopbackSecurity();
+    void testGenerationTokensPreventStaleQueuedCallbacks();
 };
 
 void TestAiProviders::testParseOmarchyAccountsAndModels()
@@ -1036,6 +1037,120 @@ exit 1
         const QList<QVariant> args = testedSpy.takeFirst();
         QCOMPARE(args.at(1).toBool(), false);
         QVERIFY(!args.at(2).toString().contains(secretKey));
+    }
+}
+
+void TestAiProviders::testGenerationTokensPreventStaleQueuedCallbacks()
+{
+    QTemporaryDir binDir;
+    QVERIFY(binDir.isValid());
+
+    // Note: intentionally no `omarchy` executable in binDir so refreshAsync() queues singleShot(0).
+    QVERIFY(writeExecutableScript(
+        binDir.filePath(QStringLiteral("claude")),
+        QStringLiteral(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = \"--version\" ]; then echo \"2.1.0-mock\"; exit 0; fi\n"
+            "if [ \"$CLAUDE_GEN_MODE\" = \"svg\" ]; then\n"
+            "  echo '<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 60 30\" width=\"60\" height=\"30\"><rect width=\"60\" height=\"30\" fill=\"#7aa2f7\"/></svg>'\n"
+            "  exit 0\n"
+            "fi\n"
+            "echo '{\"summary\":\"Gen2 slice\",\"segments\":[{\"orientation\":\"horizontal\",\"coord\":25,\"start\":0,\"end\":100}]}'\n")));
+    QVERIFY(writeExecutableScript(
+        binDir.filePath(QStringLiteral("agy")),
+        QStringLiteral("#!/bin/sh\necho \"1.5.31-mock\"\n")));
+
+    ScopedEnvVar pathGuard("PATH", binDir.path().toUtf8());
+    AppConfig cfg;
+
+    AiProviderInfo claudeProvider{
+        QStringLiteral("claude"), QStringLiteral("Claude"), QStringLiteral("claude"),
+        QStringLiteral("Signed in"), true, true, false, true,
+        QString(), QString(),
+    };
+    AiProviderInfo agyProvider{
+        QStringLiteral("agy"), QStringLiteral("Antigravity"), QStringLiteral("agy"),
+        QStringLiteral("Installed via Omarchy"), true, true, true, true,
+        QString(), QString(),
+    };
+    AiProviderInfo gemNoKeyProvider{
+        QStringLiteral("gemini"), QStringLiteral("Google Gemini"), QStringLiteral("gemini"),
+        QStringLiteral("API key not configured"), false, true, true, true,
+        QStringLiteral("https://generativelanguage.googleapis.com/v1beta"),
+        QStringLiteral("gemini-4-hydrogen"),
+    };
+
+    // 1. AutoSlicerWorker: failing start() followed synchronously by valid start() never fires stale failed().
+    {
+        AutoSlicerWorker slicer;
+        QSignalSpy finishedSpy(&slicer, &AutoSlicerWorker::finished);
+        QSignalSpy failedSpy(&slicer, &AutoSlicerWorker::failed);
+
+        slicer.start(QImage(), claudeProvider, cfg); // queues emitFailureAsync singleShot(0)
+        QImage validImg(100, 100, QImage::Format_ARGB32);
+        validImg.fill(Qt::black);
+        slicer.start(validImg, claudeProvider, cfg); // cancels job 1 -> increments generation
+
+        QVERIFY(finishedSpy.wait(5000));
+        QTest::qWait(50);
+        QCOMPARE(failedSpy.count(), 0);
+        QCOMPARE(finishedSpy.count(), 1);
+    }
+
+    // 2. ChunkFillWorker: failing start() followed synchronously by valid start() never fires stale failed().
+    {
+        ScopedEnvVar svgMode("CLAUDE_GEN_MODE", QByteArray("svg"));
+        ChunkFillWorker worker;
+        QSignalSpy finishedSpy(&worker, &ChunkFillWorker::finished);
+        QSignalSpy failedSpy(&worker, &ChunkFillWorker::failed);
+
+        ChunkFillRequest invalidReq;
+        invalidReq.canvasRect = QRect(); // invalid target size -> queues emitFailureAsync singleShot(0)
+        worker.start(invalidReq, claudeProvider, cfg);
+
+        ChunkFillRequest validReq;
+        validReq.canvasRect = QRect(0, 0, 60, 30);
+        validReq.userPrompt = QStringLiteral("Blue badge");
+        worker.start(validReq, claudeProvider, cfg); // cancels job 1 -> increments generation
+
+        QVERIFY(finishedSpy.wait(5000));
+        QTest::qWait(50);
+        QCOMPARE(failedSpy.count(), 0);
+        QCOMPARE(finishedSpy.count(), 1);
+        const ChunkFillResult res = finishedSpy.takeFirst().at(0).value<ChunkFillResult>();
+        QCOMPARE(res.generatedImage.size(), QSize(60, 30));
+    }
+
+    // 3. ProviderRegistry: refreshAsync() (missing omarchy -> singleShot(0)) followed synchronously
+    //    by setProvidersForTest() never overwrites mock providers or fires stale providersUpdated().
+    {
+        ProviderRegistry reg;
+        QSignalSpy updatedSpy(&reg, &ProviderRegistry::providersUpdated);
+
+        reg.refreshAsync(cfg); // queues singleShot(0)
+        const QVector<AiProviderInfo> mockProviders = {claudeProvider};
+        reg.setProvidersForTest(mockProviders); // cancels refresh probes -> increments refreshGeneration
+
+        QTest::qWait(50);
+        QCOMPARE(updatedSpy.count(), 1);
+        QCOMPARE(reg.providers(), mockProviders);
+    }
+
+    // 4. ProviderRegistry: failing testProviderAsync() followed synchronously by second testProviderAsync()
+    //    never emits stale providerTested() from the first call.
+    {
+        ProviderRegistry reg;
+        QSignalSpy testedSpy(&reg, &ProviderRegistry::providerTested);
+
+        reg.testProviderAsync(gemNoKeyProvider, cfg); // queues failAsync singleShot(0)
+        reg.testProviderAsync(agyProvider, cfg);      // cancels test 1 -> increments testGeneration
+
+        QVERIFY(testedSpy.wait(5000));
+        QTest::qWait(50);
+        QCOMPARE(testedSpy.count(), 1);
+        const QList<QVariant> args = testedSpy.takeFirst();
+        QCOMPARE(args.at(0).toString(), QStringLiteral("agy"));
+        QCOMPARE(args.at(1).toBool(), true);
     }
 }
 

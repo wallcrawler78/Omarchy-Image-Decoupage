@@ -174,16 +174,18 @@ void ChunkFillWorker::cleanupResources()
 
 void ChunkFillWorker::cancel()
 {
+    ++m_generation;
     m_cancelled = true;
     cleanupResources();
 }
 
 void ChunkFillWorker::emitFailureAsync(const QString& message)
 {
+    const std::uint64_t gen = m_generation;
     cleanupResources();
     const QString sanitized = ai_detail::sanitizeErrorMessage(message, m_activeCfg);
-    QTimer::singleShot(0, this, [this, sanitized]() {
-        if (!m_cancelled) {
+    QTimer::singleShot(0, this, [this, gen, sanitized]() {
+        if (!m_cancelled && gen == m_generation) {
             emit failed(sanitized);
         }
     });
@@ -345,6 +347,7 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
                             const AppConfig& cfg)
 {
     cancel();
+    const std::uint64_t gen = m_generation;
     m_cancelled = false;
     m_activeCfg = cfg;
     m_request = req;
@@ -409,9 +412,8 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
         m_process = new QProcess(this);
         m_process->setWorkingDirectory(m_tempDir->path());
         connect(m_process, &QProcess::finished, this,
-                [this](int exitCode, QProcess::ExitStatus exitStatus) {
-                    if (m_cancelled) {
-                        cleanupResources();
+                [this, gen](int exitCode, QProcess::ExitStatus exitStatus) {
+                    if (m_cancelled || gen != m_generation) {
                         return;
                     }
                     QProcess* proc = m_process;
@@ -448,8 +450,8 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
 
                     completeWithPatch(outputImg, false);
                 });
-        connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
-            if (err == QProcess::FailedToStart && !m_cancelled) {
+        connect(m_process, &QProcess::errorOccurred, this, [this, gen](QProcess::ProcessError err) {
+            if (err == QProcess::FailedToStart && !m_cancelled && gen == m_generation) {
                 emitFailureAsync(QStringLiteral("Failed to launch agy CLI."));
             }
         });
@@ -506,9 +508,8 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
         netReq.setTransferTimeout(60000);
 
         m_reply = m_nam->post(netReq, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-        connect(m_reply, &QNetworkReply::finished, this, [this]() {
-            if (m_cancelled) {
-                cleanupResources();
+        connect(m_reply, &QNetworkReply::finished, this, [this, gen]() {
+            if (m_cancelled || gen != m_generation) {
                 return;
             }
             QNetworkReply* reply = m_reply;
@@ -622,9 +623,8 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
             m_reply = m_nam->post(netReq, QJsonDocument(payload).toJson(QJsonDocument::Compact));
         }
 
-        connect(m_reply, &QNetworkReply::finished, this, [this]() {
-            if (m_cancelled) {
-                cleanupResources();
+        connect(m_reply, &QNetworkReply::finished, this, [this, gen]() {
+            if (m_cancelled || gen != m_generation) {
                 return;
             }
             QNetworkReply* reply = m_reply;
@@ -722,9 +722,8 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
         m_process = new QProcess(this);
         m_process->setWorkingDirectory(m_tempDir->path());
         connect(m_process, &QProcess::finished, this,
-                [this, kind](int exitCode, QProcess::ExitStatus exitStatus) {
-                    if (m_cancelled) {
-                        cleanupResources();
+                [this, gen, kind](int exitCode, QProcess::ExitStatus exitStatus) {
+                    if (m_cancelled || gen != m_generation) {
                         return;
                     }
                     QProcess* proc = m_process;
@@ -755,8 +754,8 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
 
                     completeWithSvgText(modelText);
                 });
-        connect(m_process, &QProcess::errorOccurred, this, [this, kind](QProcess::ProcessError err) {
-            if (err == QProcess::FailedToStart && !m_cancelled) {
+        connect(m_process, &QProcess::errorOccurred, this, [this, gen, kind](QProcess::ProcessError err) {
+            if (err == QProcess::FailedToStart && !m_cancelled && gen == m_generation) {
                 emitFailureAsync(QStringLiteral("Failed to launch %1 CLI.").arg(kind));
             }
         });
@@ -831,9 +830,8 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
         netReq.setTransferTimeout(60000);
 
         m_reply = m_nam->post(netReq, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-        connect(m_reply, &QNetworkReply::finished, this, [this]() {
-            if (m_cancelled) {
-                cleanupResources();
+        connect(m_reply, &QNetworkReply::finished, this, [this, gen]() {
+            if (m_cancelled || gen != m_generation) {
                 return;
             }
             QNetworkReply* reply = m_reply;
@@ -893,9 +891,8 @@ void ChunkFillWorker::start(const ChunkFillRequest& req,
         netReq.setTransferTimeout(60000);
 
         m_reply = m_nam->post(netReq, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-        connect(m_reply, &QNetworkReply::finished, this, [this]() {
-            if (m_cancelled) {
-                cleanupResources();
+        connect(m_reply, &QNetworkReply::finished, this, [this, gen]() {
+            if (m_cancelled || gen != m_generation) {
                 return;
             }
             QNetworkReply* reply = m_reply;

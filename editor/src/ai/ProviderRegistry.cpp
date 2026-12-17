@@ -260,6 +260,7 @@ ProviderRegistry::~ProviderRegistry()
 
 void ProviderRegistry::cancelRefreshProbes()
 {
+    ++m_refreshGeneration;
     if (m_refreshTimeout) {
         m_refreshTimeout->stop();
         m_refreshTimeout->deleteLater();
@@ -271,6 +272,7 @@ void ProviderRegistry::cancelRefreshProbes()
 
 void ProviderRegistry::cancelTestProbe()
 {
+    ++m_testGeneration;
     ai_detail::stopProcessSafely(this, m_testProc);
     if (m_testReply) {
         QNetworkReply* r = m_testReply;
@@ -284,6 +286,7 @@ void ProviderRegistry::cancelTestProbe()
 void ProviderRegistry::refreshAsync(const AppConfig& cfg)
 {
     cancelRefreshProbes();
+    const std::uint64_t refreshGen = m_refreshGeneration;
 
     m_refreshCfg = cfg;
     m_accountsDone = false;
@@ -306,13 +309,21 @@ void ProviderRegistry::refreshAsync(const AppConfig& cfg)
     if (omarchyExe.isEmpty()) {
         m_accountsDone = true;
         m_modelsDone = true;
-        QTimer::singleShot(0, this, [this]() { maybeFinalizeRefresh(); });
+        QTimer::singleShot(0, this, [this, refreshGen]() {
+            if (refreshGen != m_refreshGeneration) {
+                return;
+            }
+            maybeFinalizeRefresh();
+        });
         return;
     }
 
     m_refreshTimeout = new QTimer(this);
     m_refreshTimeout->setSingleShot(true);
-    connect(m_refreshTimeout, &QTimer::timeout, this, [this]() {
+    connect(m_refreshTimeout, &QTimer::timeout, this, [this, refreshGen]() {
+        if (refreshGen != m_refreshGeneration) {
+            return;
+        }
         if (!m_accountsDone) {
             ai_detail::stopProcessSafely(this, m_accountsProc);
             m_accountsDone = true;
@@ -327,7 +338,10 @@ void ProviderRegistry::refreshAsync(const AppConfig& cfg)
 
     m_accountsProc = new QProcess(this);
     connect(m_accountsProc, &QProcess::finished, this,
-            [this](int exitCode, QProcess::ExitStatus exitStatus) {
+            [this, refreshGen](int exitCode, QProcess::ExitStatus exitStatus) {
+                if (refreshGen != m_refreshGeneration) {
+                    return;
+                }
                 QProcess* proc = m_accountsProc;
                 m_accountsProc = nullptr;
                 if (proc) {
@@ -339,18 +353,19 @@ void ProviderRegistry::refreshAsync(const AppConfig& cfg)
                 m_accountsDone = true;
                 maybeFinalizeRefresh();
             });
-    connect(m_accountsProc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
-        if (err != QProcess::FailedToStart) {
-            return;
-        }
-        QProcess* proc = m_accountsProc;
-        m_accountsProc = nullptr;
-        if (proc) {
-            proc->deleteLater();
-        }
-        m_accountsDone = true;
-        maybeFinalizeRefresh();
-    });
+    connect(m_accountsProc, &QProcess::errorOccurred, this,
+            [this, refreshGen](QProcess::ProcessError err) {
+                if (refreshGen != m_refreshGeneration || err != QProcess::FailedToStart) {
+                    return;
+                }
+                QProcess* proc = m_accountsProc;
+                m_accountsProc = nullptr;
+                if (proc) {
+                    proc->deleteLater();
+                }
+                m_accountsDone = true;
+                maybeFinalizeRefresh();
+            });
     m_accountsProc->start(omarchyExe,
                           {QStringLiteral("agent"),
                            QStringLiteral("account"),
@@ -359,7 +374,10 @@ void ProviderRegistry::refreshAsync(const AppConfig& cfg)
 
     m_modelsProc = new QProcess(this);
     connect(m_modelsProc, &QProcess::finished, this,
-            [this](int exitCode, QProcess::ExitStatus exitStatus) {
+            [this, refreshGen](int exitCode, QProcess::ExitStatus exitStatus) {
+                if (refreshGen != m_refreshGeneration) {
+                    return;
+                }
                 QProcess* proc = m_modelsProc;
                 m_modelsProc = nullptr;
                 if (proc) {
@@ -371,18 +389,19 @@ void ProviderRegistry::refreshAsync(const AppConfig& cfg)
                 m_modelsDone = true;
                 maybeFinalizeRefresh();
             });
-    connect(m_modelsProc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
-        if (err != QProcess::FailedToStart) {
-            return;
-        }
-        QProcess* proc = m_modelsProc;
-        m_modelsProc = nullptr;
-        if (proc) {
-            proc->deleteLater();
-        }
-        m_modelsDone = true;
-        maybeFinalizeRefresh();
-    });
+    connect(m_modelsProc, &QProcess::errorOccurred, this,
+            [this, refreshGen](QProcess::ProcessError err) {
+                if (refreshGen != m_refreshGeneration || err != QProcess::FailedToStart) {
+                    return;
+                }
+                QProcess* proc = m_modelsProc;
+                m_modelsProc = nullptr;
+                if (proc) {
+                    proc->deleteLater();
+                }
+                m_modelsDone = true;
+                maybeFinalizeRefresh();
+            });
     m_modelsProc->start(omarchyExe,
                         {QStringLiteral("models"),
                          QStringLiteral("status"),
@@ -429,12 +448,16 @@ void ProviderRegistry::maybeFinalizeRefresh()
 void ProviderRegistry::testProviderAsync(const AiProviderInfo& provider, const AppConfig& cfg)
 {
     cancelTestProbe();
+    const std::uint64_t testGen = m_testGeneration;
 
     const QString providerId = provider.id;
     const QString kind = provider.kind;
 
-    auto failAsync = [this, providerId](const QString& msg) {
-        QTimer::singleShot(0, this, [this, providerId, msg]() {
+    auto failAsync = [this, testGen, providerId](const QString& msg) {
+        QTimer::singleShot(0, this, [this, testGen, providerId, msg]() {
+            if (testGen != m_testGeneration) {
+                return;
+            }
             emit providerTested(providerId, false, msg);
         });
     };
@@ -492,7 +515,10 @@ void ProviderRegistry::testProviderAsync(const AiProviderInfo& provider, const A
         }
 
         m_testReply = m_nam->get(req);
-        connect(m_testReply, &QNetworkReply::finished, this, [this, providerId, cfg]() {
+        connect(m_testReply, &QNetworkReply::finished, this, [this, testGen, providerId, cfg]() {
+            if (testGen != m_testGeneration) {
+                return;
+            }
             QNetworkReply* reply = m_testReply;
             m_testReply = nullptr;
             if (!reply) {
@@ -527,7 +553,10 @@ void ProviderRegistry::testProviderAsync(const AiProviderInfo& provider, const A
 
     m_testProc = new QProcess(this);
     connect(m_testProc, &QProcess::finished, this,
-            [this, providerId, cfg](int exitCode, QProcess::ExitStatus exitStatus) {
+            [this, testGen, providerId, cfg](int exitCode, QProcess::ExitStatus exitStatus) {
+                if (testGen != m_testGeneration) {
+                    return;
+                }
                 QProcess* proc = m_testProc;
                 m_testProc = nullptr;
                 QString out;
@@ -543,22 +572,25 @@ void ProviderRegistry::testProviderAsync(const AiProviderInfo& provider, const A
                     : (err.isEmpty() ? QStringLiteral("CLI check failed (exit %1)").arg(exitCode) : err);
                 emit providerTested(providerId, ok, ai_detail::sanitizeErrorMessage(msg, cfg));
             });
-    connect(m_testProc, &QProcess::errorOccurred, this, [this, providerId](QProcess::ProcessError err) {
-        if (err != QProcess::FailedToStart) {
-            return;
-        }
-        QProcess* proc = m_testProc;
-        m_testProc = nullptr;
-        if (proc) {
-            proc->deleteLater();
-        }
-        emit providerTested(providerId, false, QStringLiteral("Failed to launch CLI executable."));
-    });
+    connect(m_testProc, &QProcess::errorOccurred, this,
+            [this, testGen, providerId](QProcess::ProcessError err) {
+                if (testGen != m_testGeneration || err != QProcess::FailedToStart) {
+                    return;
+                }
+                QProcess* proc = m_testProc;
+                m_testProc = nullptr;
+                if (proc) {
+                    proc->deleteLater();
+                }
+                emit providerTested(providerId, false,
+                                    QStringLiteral("Failed to launch CLI executable."));
+            });
     m_testProc->start(exePath, {QStringLiteral("--version")});
 }
 
 void ProviderRegistry::setProvidersForTest(const QVector<AiProviderInfo>& providers)
 {
+    cancelRefreshProbes();
     m_usedTestProviders = true;
     m_providers = providers;
     emit providersUpdated(m_providers);

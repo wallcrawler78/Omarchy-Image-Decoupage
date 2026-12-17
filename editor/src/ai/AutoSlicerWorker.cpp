@@ -157,16 +157,18 @@ void AutoSlicerWorker::cleanupResources()
 
 void AutoSlicerWorker::cancel()
 {
+    ++m_generation;
     m_cancelled = true;
     cleanupResources();
 }
 
 void AutoSlicerWorker::emitFailureAsync(const QString& message)
 {
+    const std::uint64_t gen = m_generation;
     cleanupResources();
     const QString sanitized = ai_detail::sanitizeErrorMessage(message, m_activeCfg);
-    QTimer::singleShot(0, this, [this, sanitized]() {
-        if (!m_cancelled) {
+    QTimer::singleShot(0, this, [this, gen, sanitized]() {
+        if (!m_cancelled && gen == m_generation) {
             emit failed(sanitized);
         }
     });
@@ -332,6 +334,7 @@ void AutoSlicerWorker::start(const QImage& sourceImage,
                              const AppConfig& cfg)
 {
     cancel();
+    const std::uint64_t gen = m_generation;
     m_cancelled = false;
     m_activeCfg = cfg;
     m_running = true;
@@ -401,9 +404,8 @@ void AutoSlicerWorker::start(const QImage& sourceImage,
         m_process = new QProcess(this);
         m_process->setWorkingDirectory(m_tempDir->path());
         connect(m_process, &QProcess::finished, this,
-                [this, kind, codexOutPath](int exitCode, QProcess::ExitStatus exitStatus) {
-                    if (m_cancelled) {
-                        cleanupResources();
+                [this, gen, kind, codexOutPath](int exitCode, QProcess::ExitStatus exitStatus) {
+                    if (m_cancelled || gen != m_generation) {
                         return;
                     }
                     QProcess* proc = m_process;
@@ -434,8 +436,8 @@ void AutoSlicerWorker::start(const QImage& sourceImage,
 
                     handleRawModelText(modelText);
                 });
-        connect(m_process, &QProcess::errorOccurred, this, [this, kind](QProcess::ProcessError err) {
-            if (err == QProcess::FailedToStart && !m_cancelled) {
+        connect(m_process, &QProcess::errorOccurred, this, [this, gen, kind](QProcess::ProcessError err) {
+            if (err == QProcess::FailedToStart && !m_cancelled && gen == m_generation) {
                 emitFailureAsync(QStringLiteral("Failed to launch %1 CLI.").arg(kind));
             }
         });
@@ -482,9 +484,8 @@ void AutoSlicerWorker::start(const QImage& sourceImage,
         req.setTransferTimeout(60000);
 
         m_reply = m_nam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-        connect(m_reply, &QNetworkReply::finished, this, [this]() {
-            if (m_cancelled) {
-                cleanupResources();
+        connect(m_reply, &QNetworkReply::finished, this, [this, gen]() {
+            if (m_cancelled || gen != m_generation) {
                 return;
             }
             QNetworkReply* reply = m_reply;
@@ -576,9 +577,8 @@ void AutoSlicerWorker::start(const QImage& sourceImage,
         req.setTransferTimeout(60000);
 
         m_reply = m_nam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-        connect(m_reply, &QNetworkReply::finished, this, [this]() {
-            if (m_cancelled) {
-                cleanupResources();
+        connect(m_reply, &QNetworkReply::finished, this, [this, gen]() {
+            if (m_cancelled || gen != m_generation) {
                 return;
             }
             QNetworkReply* reply = m_reply;
