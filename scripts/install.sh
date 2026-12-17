@@ -135,6 +135,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
         printf '[dry-run] omarchy plugin validate %q\n' "$TARGET_PLUGIN_DIR"
     fi
     if [[ "$ENABLE_PLUGIN" -eq 1 ]]; then
+        printf '[dry-run] omarchy-shell shell rescanPlugins\n'
         printf '[dry-run] omarchy plugin enable %q\n' "$PLUGIN_ID"
     fi
 else
@@ -155,6 +156,10 @@ else
     if command -v omarchy >/dev/null 2>&1; then
         printf '==> Validating installed plugin...\n'
         omarchy plugin validate "$TARGET_PLUGIN_DIR"
+        if command -v omarchy-shell >/dev/null 2>&1; then
+            printf '==> Rescanning Omarchy shell plugins...\n'
+            omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
+        fi
         if [[ "$ENABLE_PLUGIN" -eq 1 ]]; then
             printf '==> Enabling plugin %s...\n' "$PLUGIN_ID"
             omarchy plugin enable "$PLUGIN_ID"
@@ -177,12 +182,23 @@ Installation complete!
   Plugin folder : $TARGET_PLUGIN_DIR
 
 Next steps:
-  1. Enable the Omarchy bar widget & quick-capture panel:
+EOF
+
+if [[ "$ENABLE_PLUGIN" -eq 0 ]]; then
+    cat <<EOF
+  1. Rescan and enable the Omarchy bar widget & quick-capture panel:
+     omarchy-shell shell rescanPlugins
      omarchy plugin enable $PLUGIN_ID
 
   2. Optional non-conflicting Hyprland global shortcut (in ~/.config/hypr/bindings.conf):
      bindd = SUPER SHIFT, X, Omarchy Image Decoupage, exec, $CAPTURE_BIND_CMD
 EOF
+else
+    cat <<EOF
+  1. Optional non-conflicting Hyprland global shortcut (in ~/.config/hypr/bindings.conf):
+     bindd = SUPER SHIFT, X, Omarchy Image Decoupage, exec, $CAPTURE_BIND_CMD
+EOF
+fi
 
 if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
     printf '\n  Note: %s is not currently in your PATH.\n' "$BIN_DIR"

@@ -60,6 +60,7 @@ Installer options:
 ### Enable the Omarchy Plugin
 
 ```bash
+omarchy-shell shell rescanPlugins
 omarchy plugin enable io.github.wallcrawler78.omarchy-image-decoupage
 ```
 
