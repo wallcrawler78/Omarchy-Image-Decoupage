@@ -1,0 +1,62 @@
+cmake_minimum_required(VERSION 3.16)
+
+project(omarchy-decoupage LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg Network Test)
+
+add_library(decoupage_core STATIC
+    src/theme/OmarchyTheme.h
+    src/theme/OmarchyTheme.cpp
+    src/theme/IconLoader.h
+    src/theme/IconLoader.cpp
+    assets/icons.qrc
+)
+
+target_include_directories(decoupage_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(decoupage_core PUBLIC
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::Svg
+    Qt6::Network
+)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(decoupage_core PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_executable(omarchy-decoupage
+    src/main.cpp
+)
+
+target_link_libraries(omarchy-decoupage PRIVATE
+    decoupage_core
+)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(omarchy-decoupage PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+enable_testing()
+
+macro(add_decoupage_test name src)
+    add_executable(${name} ${src})
+    target_link_libraries(${name} PRIVATE decoupage_core Qt6::Test)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endmacro()
+
+add_decoupage_test(test_theme_and_icons tests/test_theme_and_icons.cpp)
