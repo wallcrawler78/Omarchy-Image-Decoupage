@@ -332,6 +332,15 @@ MainWindow::~MainWindow()
         m_chunkFillWorker->disconnect(this);
         m_chunkFillWorker->cancel();
     }
+    if (m_captureProc) {
+        m_captureProc->disconnect(this);
+        if (m_captureProc->state() != QProcess::NotRunning) {
+            m_captureProc->terminate();
+            m_captureProc->waitForFinished(300);
+        }
+        m_captureProc->deleteLater();
+        m_captureProc = nullptr;
+    }
     if (!m_session.sessionDir.isEmpty()) {
         SessionStore::releaseLock(m_session.sessionDir);
     }
@@ -379,14 +388,7 @@ void MainWindow::buildUi()
     m_canvas->setObjectName(QStringLiteral("CanvasView"));
     m_canvas->setMinimumSize(420, 320);
 
-    m_emptyCanvasBanner = new QLabel(
-        QStringLiteral("Open a PNG image, drop a .decoupage session, or paste from clipboard"),
-        m_canvas);
-    m_emptyCanvasBanner->setObjectName(QStringLiteral("EmptyCanvasBanner"));
-    m_emptyCanvasBanner->setAlignment(Qt::AlignCenter);
-    m_emptyCanvasBanner->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    m_emptyCanvasBanner->setWordWrap(true);
-    m_emptyCanvasBanner->setFixedWidth(420);
+    m_emptyCanvasBanner = buildWelcomeOverlay();
 
     m_aiPopup = new AiPromptPopup(m_canvas);
 
@@ -458,8 +460,8 @@ QWidget* MainWindow::buildHeaderBar()
     // Session title + dirty dot + Recent / Open menu + Save button
     m_sessionTitleLabel = new QLabel(QStringLiteral("No Image Open"), m_headerFrame);
     m_sessionTitleLabel->setObjectName(QStringLiteral("SessionTitleLabel"));
-    m_sessionTitleLabel->setMinimumWidth(80);
-    m_sessionTitleLabel->setMaximumWidth(260);
+    m_sessionTitleLabel->setMinimumWidth(64);
+    m_sessionTitleLabel->setMaximumWidth(175);
     layout->addWidget(m_sessionTitleLabel);
 
     m_dirtyDotLabel = new QLabel(QStringLiteral("●"), m_headerFrame);
@@ -512,6 +514,61 @@ QWidget* MainWindow::buildHeaderBar()
     m_actionButtons.insert(ActionId::Redo, m_redoBtn);
     m_iconBindings.push_back({m_redoBtn, QStringLiteral("redo"), 16, false});
     layout->addWidget(m_redoBtn);
+
+    layout->addWidget(makeHairline(QFrame::VLine, m_headerFrame));
+
+    // In-app Capture buttons (Whole Screen, Active/Pick Window, Full Page Scroll, Region)
+    auto* captureFrame = new QFrame(m_headerFrame);
+    captureFrame->setObjectName(QStringLiteral("CapturePillFrame"));
+    auto* capLayout = new QHBoxLayout(captureFrame);
+    capLayout->setContentsMargins(3, 2, 3, 2);
+    capLayout->setSpacing(3);
+
+    auto addHeaderCaptureBtn = [&](const QString& objName,
+                                   const QString& iconName,
+                                   const QString& text,
+                                   const QString& tip,
+                                   CaptureMode mode) {
+        auto* btn = new QToolButton(captureFrame);
+        btn->setObjectName(objName);
+        btn->setText(text);
+        btn->setToolTip(tip);
+        btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        btn->setIconSize(QSize(15, 15));
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QToolButton::clicked, this, [this, mode]() { startInAppCapture(mode); });
+        m_iconBindings.push_back({btn, iconName, 15, false});
+        m_captureButtons.push_back(btn);
+        capLayout->addWidget(btn);
+    };
+
+    addHeaderCaptureBtn(
+        QStringLiteral("CaptureFullscreenBtn"),
+        QStringLiteral("capture-fullscreen"),
+        QStringLiteral("Screen"),
+        QStringLiteral("Capture whole screen (hides editor briefly)"),
+        CaptureMode::Fullscreen);
+    addHeaderCaptureBtn(
+        QStringLiteral("CaptureWindowBtn"),
+        QStringLiteral("capture-window"),
+        QStringLiteral("Window"),
+        QStringLiteral("Capture active or picked window (hides editor briefly)"),
+        CaptureMode::Window);
+    addHeaderCaptureBtn(
+        QStringLiteral("CaptureScrollBtn"),
+        QStringLiteral("capture-scroll"),
+        QStringLiteral("Full Page"),
+        QStringLiteral("Capture full scrollable page contents beyond viewport (hides editor briefly)"),
+        CaptureMode::Scroll);
+    addHeaderCaptureBtn(
+        QStringLiteral("CaptureRegionBtn"),
+        QStringLiteral("capture-region"),
+        QStringLiteral("Region"),
+        QStringLiteral("Capture a selected screen region (hides editor briefly)"),
+        CaptureMode::Region);
+
+    layout->addWidget(captureFrame);
 
     layout->addStretch(1);
 
@@ -1193,6 +1250,81 @@ QWidget* MainWindow::buildRevisionsFooter()
     return m_footerFrame;
 }
 
+QFrame* MainWindow::buildWelcomeOverlay()
+{
+    auto* card = new QFrame(m_canvas);
+    card->setObjectName(QStringLiteral("EmptyCanvasBanner"));
+    card->setFixedWidth(480);
+
+    auto* v = new QVBoxLayout(card);
+    v->setContentsMargins(20, 18, 20, 18);
+    v->setSpacing(12);
+
+    auto* title = new QLabel(QStringLiteral("Start a New Capture"), card);
+    title->setObjectName(QStringLiteral("WelcomeTitleLabel"));
+    title->setAlignment(Qt::AlignCenter);
+    v->addWidget(title);
+
+    auto* sub = new QLabel(
+        QStringLiteral("Grab the whole screen, a window, a full scrolling web page, or a region—or open an existing screenshot."),
+        card);
+    sub->setObjectName(QStringLiteral("MutedMiniLabel"));
+    sub->setWordWrap(true);
+    sub->setAlignment(Qt::AlignCenter);
+    v->addWidget(sub);
+
+    auto* grid = new QGridLayout();
+    grid->setContentsMargins(0, 4, 0, 0);
+    grid->setSpacing(8);
+
+    auto addWelcomeBtn = [&](int row,
+                             int col,
+                             const QString& iconName,
+                             const QString& label,
+                             const QString& tip,
+                             std::function<void()> onClick,
+                             bool isCapture) {
+        auto* btn = new QToolButton(card);
+        btn->setObjectName(QStringLiteral("WelcomeActionBtn"));
+        btn->setText(label);
+        btn->setToolTip(tip);
+        btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        btn->setIconSize(QSize(18, 18));
+        btn->setMinimumHeight(38);
+        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QToolButton::clicked, this, [fn = std::move(onClick)]() { fn(); });
+        m_iconBindings.push_back({btn, iconName, 18, false});
+        if (isCapture) {
+            m_captureButtons.push_back(btn);
+        }
+        grid->addWidget(btn, row, col);
+    };
+
+    addWelcomeBtn(0, 0, QStringLiteral("capture-fullscreen"), QStringLiteral("Whole Screen"),
+                  QStringLiteral("Capture the entire active display"),
+                  [this]() { startInAppCapture(CaptureMode::Fullscreen); }, true);
+    addWelcomeBtn(0, 1, QStringLiteral("capture-window"), QStringLiteral("Active / Pick Window"),
+                  QStringLiteral("Pick a window on your workspace to capture"),
+                  [this]() { startInAppCapture(CaptureMode::Window); }, true);
+    addWelcomeBtn(1, 0, QStringLiteral("capture-scroll"), QStringLiteral("Full Page (Scroll)"),
+                  QStringLiteral("Capture full scrollable page contents outside the viewport"),
+                  [this]() { startInAppCapture(CaptureMode::Scroll); }, true);
+    addWelcomeBtn(1, 1, QStringLiteral("capture-region"), QStringLiteral("Select Region"),
+                  QStringLiteral("Drag a custom rectangle anywhere on screen"),
+                  [this]() { startInAppCapture(CaptureMode::Region); }, true);
+    addWelcomeBtn(2, 0, QStringLiteral("capture-clipboard"), QStringLiteral("From Clipboard"),
+                  QStringLiteral("Open PNG image currently on your clipboard"),
+                  [this]() { openFromClipboard(); }, false);
+    addWelcomeBtn(2, 1, QStringLiteral("capture-open"), QStringLiteral("Open File / Session…"),
+                  QStringLiteral("Open an image file or .decoupage session"),
+                  [this]() { openImageDialog(); }, false);
+
+    v->addLayout(grid);
+    return card;
+}
+
 void MainWindow::registerWindowShortcuts()
 {
     qDeleteAll(m_windowShortcuts);
@@ -1340,13 +1472,36 @@ QToolButton#DismissErrorBtn {
     padding: 0px;
     font-weight: 700;
 }
-QLabel#EmptyCanvasBanner {
+QFrame#EmptyCanvasBanner {
     background-color: %8;
-    color: %7;
     border: 1px dashed %2;
-    border-radius: 10px;
-    padding: 18px 22px;
-    font-size: 13px;
+    border-radius: 12px;
+}
+QLabel#WelcomeTitleLabel {
+    font-size: 16px;
+    font-weight: 700;
+}
+QFrame#CapturePillFrame {
+    background-color: %1;
+    border: 1px solid %2;
+    border-radius: 8px;
+}
+QFrame#CapturePillFrame QToolButton {
+    border: none;
+    background-color: transparent;
+    padding: 3px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QFrame#CapturePillFrame QToolButton:hover {
+    background-color: %8;
+    color: %3;
+}
+QToolButton#WelcomeActionBtn {
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-weight: 600;
 }
 QToolButton#ApplyCutsBtn {
     background-color: %3;
@@ -2057,7 +2212,7 @@ void MainWindow::bindLoadedSession(SessionData loaded)
     m_canvas->setFocus();
 }
 
-bool MainWindow::openImageFile(const QString& pngPath)
+bool MainWindow::openImageFile(const QString& pngPath, const QString& titleOverride)
 {
     const QFileInfo info(pngPath);
     if (info.isDir() || pngPath.endsWith(QStringLiteral(".decoupage"), Qt::CaseInsensitive)) {
@@ -2069,7 +2224,7 @@ bool MainWindow::openImageFile(const QString& pngPath)
 
     const QImage img(pngPath);
     if (img.isNull()) {
-        showStatusHint(QStringLiteral("Failed to open image: %1").arg(pngPath));
+        showStatusHint(QStringLiteral("Failed to open image: %1").arg(pngPath), true);
         return false;
     }
 
@@ -2077,7 +2232,7 @@ bool MainWindow::openImageFile(const QString& pngPath)
 
     const QString sessionDir = SessionStore::createManagedSessionDir(m_paths.sessionsDir);
     if (sessionDir.isEmpty()) {
-        showStatusHint(QStringLiteral("Failed to create session directory in %1").arg(m_paths.sessionsDir));
+        showStatusHint(QStringLiteral("Failed to create session directory in %1").arg(m_paths.sessionsDir), true);
         return false;
     }
     SessionStore::acquireLock(sessionDir);
@@ -2085,7 +2240,10 @@ bool MainWindow::openImageFile(const QString& pngPath)
     SessionData next;
     next.sessionDir = sessionDir;
     const QString rawBase = info.completeBaseName();
-    if (rawBase.isEmpty() || rawBase.startsWith(QStringLiteral("omarchy-decoupage-capture-"))) {
+    if (!titleOverride.trimmed().isEmpty()) {
+        next.title = titleOverride.trimmed();
+    } else if (rawBase.isEmpty() || rawBase.startsWith(QStringLiteral("omarchy-decoupage-capture-"))
+               || rawBase.startsWith(QStringLiteral("omarchy-decoupage-scroll-"))) {
         next.title = QStringLiteral("Capture %1")
                          .arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm")));
     } else {
@@ -2202,6 +2360,191 @@ bool MainWindow::openFromClipboard()
                        .arg(m_session.sourceImage.width())
                        .arg(m_session.sourceImage.height()));
     return true;
+}
+
+void MainWindow::setCaptureHelperOverrideForTest(const QString& helperPath)
+{
+    m_captureHelperOverride = helperPath;
+}
+
+QString MainWindow::resolveCaptureHelperPath() const
+{
+    if (!m_captureHelperOverride.trimmed().isEmpty()) {
+        return m_captureHelperOverride.trimmed();
+    }
+    const QString inPath = QStandardPaths::findExecutable(QStringLiteral("omarchy-decoupage-capture"));
+    if (!inPath.isEmpty()) {
+        return inPath;
+    }
+    const QString localBin = QDir::home().filePath(QStringLiteral(".local/bin/omarchy-decoupage-capture"));
+    if (QFileInfo::exists(localBin) && QFileInfo(localBin).isExecutable()) {
+        return localBin;
+    }
+    const QString repoCandidate =
+        QDir(QCoreApplication::applicationDirPath())
+            .absoluteFilePath(QStringLiteral("../../bin/omarchy-decoupage-capture"));
+    if (QFileInfo::exists(repoCandidate) && QFileInfo(repoCandidate).isExecutable()) {
+        return repoCandidate;
+    }
+    return {};
+}
+
+void MainWindow::startInAppCapture(CaptureMode mode)
+{
+    if (mode == CaptureMode::Clipboard) {
+        openFromClipboard();
+        return;
+    }
+    if (m_captureProc && m_captureProc->state() != QProcess::NotRunning) {
+        showStatusHint(QStringLiteral("A capture is already in progress…"));
+        return;
+    }
+
+    const QString helper = resolveCaptureHelperPath();
+    if (helper.isEmpty()) {
+        showStatusHint(
+            QStringLiteral("Capture helper 'omarchy-decoupage-capture' not found — run ./scripts/install.sh."),
+            true);
+        return;
+    }
+
+    QString modeArg;
+    QString titlePrefix;
+    switch (mode) {
+    case CaptureMode::Fullscreen:
+        modeArg = QStringLiteral("fullscreen");
+        titlePrefix = QStringLiteral("Whole Screen");
+        break;
+    case CaptureMode::Window:
+        modeArg = QStringLiteral("window");
+        titlePrefix = QStringLiteral("Window Capture");
+        break;
+    case CaptureMode::Scroll:
+        modeArg = QStringLiteral("scroll");
+        titlePrefix = QStringLiteral("Full Page");
+        break;
+    case CaptureMode::Region:
+    default:
+        modeArg = QStringLiteral("region");
+        titlePrefix = QStringLiteral("Region Capture");
+        break;
+    }
+
+    // Preserve any active edits before leaving the window to capture.
+    if (!m_session.sessionDir.isEmpty()) {
+        saveCurrentSession();
+    }
+
+    m_pendingCaptureTitlePrefix = titlePrefix;
+    for (QToolButton* btn : std::as_const(m_captureButtons)) {
+        if (btn) {
+            btn->setEnabled(false);
+        }
+    }
+
+    const bool shouldHide = !isHeadlessOffscreen() && isVisible();
+    m_captureHidWindow = shouldHide;
+    if (shouldHide) {
+        hide();
+    } else {
+        showStatusHint(QStringLiteral("Starting %1…").arg(titlePrefix));
+    }
+
+    const int settleMs = shouldHide ? 260 : 0;
+    QTimer::singleShot(settleMs, this, [this, helper, modeArg, titlePrefix]() {
+        if (m_destroying) {
+            return;
+        }
+        auto* proc = new QProcess(this);
+        m_captureProc = proc;
+
+        auto finishUi = [this]() {
+            for (QToolButton* btn : std::as_const(m_captureButtons)) {
+                if (btn) {
+                    btn->setEnabled(true);
+                }
+            }
+            if (m_captureHidWindow) {
+                m_captureHidWindow = false;
+                show();
+                raise();
+                activateWindow();
+            }
+        };
+
+        connect(proc, &QProcess::finished, this,
+                [this, proc, finishUi, titlePrefix](int exitCode, QProcess::ExitStatus exitStatus) {
+                    if (m_captureProc == proc) {
+                        m_captureProc = nullptr;
+                    }
+                    const QString stdoutText = QString::fromUtf8(proc->readAllStandardOutput());
+                    const QString stderrText = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+                    proc->deleteLater();
+                    if (m_destroying) {
+                        return;
+                    }
+
+                    finishUi();
+
+                    if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+                        const QString err = stderrText.isEmpty()
+                            ? QStringLiteral("%1 failed (exit code %2).").arg(titlePrefix).arg(exitCode)
+                            : QStringLiteral("%1 failed: %2").arg(titlePrefix, stderrText);
+                        showStatusHint(err, true, err);
+                        return;
+                    }
+
+                    QString capturedPath;
+                    const QStringList lines = stdoutText.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                    for (const QString& line : lines) {
+                        const QString trimmed = line.trimmed();
+                        if (trimmed.startsWith(QLatin1String("CAPTURED:"))) {
+                            capturedPath = trimmed.mid(9).trimmed();
+                        }
+                    }
+
+                    if (capturedPath.isEmpty()) {
+                        showStatusHint(QStringLiteral("Capture cancelled."));
+                        if (m_canvas) {
+                            m_canvas->setFocus();
+                        }
+                        return;
+                    }
+
+                    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm"));
+                    const QString friendlyTitle = QStringLiteral("%1 %2").arg(titlePrefix, stamp);
+                    const bool opened = openImageFile(capturedPath, friendlyTitle);
+
+                    // Clean up direct /tmp temp captures created by omarchy-decoupage-capture.
+                    const QFileInfo capInfo(capturedPath);
+                    const QString fname = capInfo.fileName();
+                    if (opened
+                        && capInfo.absoluteDir() == QDir(QDir::tempPath())
+                        && (fname.startsWith(QStringLiteral("omarchy-decoupage-capture-"))
+                            || fname.startsWith(QStringLiteral("omarchy-decoupage-scroll-")))) {
+                        QFile::remove(capturedPath);
+                    }
+                });
+
+        connect(proc, &QProcess::errorOccurred, this,
+                [this, proc, finishUi, titlePrefix](QProcess::ProcessError err) {
+                    if (err != QProcess::FailedToStart) {
+                        return;
+                    }
+                    if (m_captureProc == proc) {
+                        m_captureProc = nullptr;
+                    }
+                    proc->deleteLater();
+                    if (m_destroying) {
+                        return;
+                    }
+                    finishUi();
+                    const QString msg = QStringLiteral("Failed to launch capture helper for %1.").arg(titlePrefix);
+                    showStatusHint(msg, true, msg);
+                });
+
+        proc->start(helper, {QStringLiteral("--print-path"), modeArg});
+    });
 }
 
 QImage MainWindow::renderPreviewThumbnail() const

@@ -31,6 +31,7 @@ class QHBoxLayout;
 class QKeyEvent;
 class QLabel;
 class QMenu;
+class QProcess;
 class QPushButton;
 class QScrollArea;
 class QShortcut;
@@ -54,9 +55,11 @@ public:
     explicit MainWindow(const StoragePaths& paths = {}, QWidget* parent = nullptr);
     ~MainWindow() override;
 
-    bool openImageFile(const QString& pngPath);
+    bool openImageFile(const QString& pngPath, const QString& titleOverride = {});
     bool openSessionDir(const QString& decoupageDir);
     bool openFromClipboard();
+    void startInAppCapture(CaptureMode mode);
+    void setCaptureHelperOverrideForTest(const QString& helperPath);
     bool saveCurrentSession();
     bool saveSessionAs(const QString& decoupageDir);
 
@@ -126,6 +129,8 @@ private:
     QWidget* buildLeftToolbars();
     QWidget* buildRightDock();
     QWidget* buildRevisionsFooter();
+    QFrame* buildWelcomeOverlay();
+    QString resolveCaptureHelperPath() const;
 
     QToolButton* makeToolActionButton(ActionId action,
                                         const QString& iconName,
@@ -239,7 +244,14 @@ private:
     // Central canvas & overlays
     CanvasView* m_canvas = nullptr;
     AiPromptPopup* m_aiPopup = nullptr;
-    QLabel* m_emptyCanvasBanner = nullptr;
+    QFrame* m_emptyCanvasBanner = nullptr;
+
+    // In-app capture runner
+    QPointer<QProcess> m_captureProc;
+    QString m_captureHelperOverride;
+    QVector<QToolButton*> m_captureButtons;
+    QString m_pendingCaptureTitlePrefix;
+    bool m_captureHidWindow = false;
 
     // Right collapsible dock (Staging Tray + Chunk Inspector)
     QFrame* m_rightDockFrame = nullptr;

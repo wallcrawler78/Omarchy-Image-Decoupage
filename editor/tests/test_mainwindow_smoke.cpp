@@ -84,6 +84,7 @@ private slots:
     void testTabLayerToggleFocusAndLeftDockLayout();
     void testSaveSessionAsLockSafetySameDirReopenRevisionNamingAndSessionJsonOpen();
     void testErrorStatusSelectableCopyButtonExportFlashAndFriendlyTitle();
+    void testInAppCaptureButtonsAndHelperRoundTrip();
 };
 
 void TestMainWindowSmoke::testOpenImageSliceApplyStageAndRevisionFlow()
@@ -954,6 +955,95 @@ void TestMainWindowSmoke::testErrorStatusSelectableCopyButtonExportFlashAndFrien
 
     QVERIFY(win.copyAssembledImageToClipboard());
     QVERIFY2(copyBtn->text().contains(QStringLiteral("Copied")), qPrintable(copyBtn->text()));
+}
+
+void TestMainWindowSmoke::testInAppCaptureButtonsAndHelperRoundTrip()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString mockPng = tmp.filePath(QStringLiteral("omarchy-decoupage-capture-mock.png"));
+    QVERIFY(makeTestQuadrantImage(QSize(320, 200)).save(mockPng, "PNG"));
+
+    const QString logFile = tmp.filePath(QStringLiteral("capture_args.log"));
+    const QString mockHelper = tmp.filePath(QStringLiteral("mock-capture"));
+    {
+        QFile f(mockHelper);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        const QByteArray script = QStringLiteral(
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            "printf '%s\\n' \"$*\" >> '%1'\n"
+            "if [[ \"${MOCK_MODE:-ok}\" == \"cancel\" ]]; then\n"
+            "  exit 0\n"
+            "fi\n"
+            "if [[ \"${MOCK_MODE:-ok}\" == \"fail\" ]]; then\n"
+            "  printf 'mock grim failure\\n' >&2\n"
+            "  exit 1\n"
+            "fi\n"
+            "printf 'CAPTURED:%2\\n'\n")
+            .arg(logFile, mockPng)
+            .toUtf8();
+        QCOMPARE(f.write(script), script.size());
+        f.close();
+        QVERIFY(f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+    }
+
+    MainWindow win(makeIsolatedPaths(tmp));
+    win.setCaptureHelperOverrideForTest(mockHelper);
+    win.resize(1280, 820);
+    win.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+    // All 4 in-app header capture buttons and the empty-canvas welcome capture card exist.
+    auto* screenBtn = win.findChild<QToolButton*>(QStringLiteral("CaptureFullscreenBtn"));
+    auto* windowBtn = win.findChild<QToolButton*>(QStringLiteral("CaptureWindowBtn"));
+    auto* scrollBtn = win.findChild<QToolButton*>(QStringLiteral("CaptureScrollBtn"));
+    auto* regionBtn = win.findChild<QToolButton*>(QStringLiteral("CaptureRegionBtn"));
+    auto* welcomeCard = win.findChild<QWidget*>(QStringLiteral("EmptyCanvasBanner"));
+    QVERIFY(screenBtn != nullptr);
+    QVERIFY(windowBtn != nullptr);
+    QVERIFY(scrollBtn != nullptr);
+    QVERIFY(regionBtn != nullptr);
+    QVERIFY(welcomeCard != nullptr);
+    QVERIFY(welcomeCard->isVisible());
+
+    // Clicking Full Page (Scroll) invokes helper with --print-path scroll and opens the captured PNG.
+    QTest::mouseClick(scrollBtn, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(!win.session().sourceImage.isNull(), 3000);
+    QCOMPARE(win.session().sourceImage.size(), QSize(320, 200));
+    QVERIFY2(win.session().title.startsWith(QStringLiteral("Full Page ")),
+             qPrintable(win.session().title));
+    QVERIFY(!welcomeCard->isVisible());
+
+    // Clicking Whole Screen invokes --print-path fullscreen and updates friendly title.
+    QTest::mouseClick(screenBtn, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(win.session().title.startsWith(QStringLiteral("Whole Screen ")), 3000);
+
+    // Cancelled capture leaves current session completely intact.
+    const QString sessionBeforeCancel = win.session().sessionDir;
+    qputenv("MOCK_MODE", "cancel");
+    QTest::mouseClick(windowBtn, Qt::LeftButton);
+    QTest::qWait(150);
+    QCOMPARE(win.session().sessionDir, sessionBeforeCancel);
+
+    // Failed capture surfaces selectable error bar + Copy Error button without losing session.
+    qputenv("MOCK_MODE", "fail");
+    QTest::mouseClick(regionBtn, Qt::LeftButton);
+    auto* copyErrBtn = win.findChild<QToolButton*>(QStringLiteral("CopyErrorBtn"));
+    QVERIFY(copyErrBtn != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(!copyErrBtn->isHidden(), 3000);
+    QCOMPARE(win.session().sessionDir, sessionBeforeCancel);
+    qunsetenv("MOCK_MODE");
+
+    // Verify all 4 modes were passed verbatim with --print-path.
+    QFile lf(logFile);
+    QVERIFY(lf.open(QIODevice::ReadOnly));
+    const QString logged = QString::fromUtf8(lf.readAll());
+    QVERIFY(logged.contains(QStringLiteral("--print-path scroll")));
+    QVERIFY(logged.contains(QStringLiteral("--print-path fullscreen")));
+    QVERIFY(logged.contains(QStringLiteral("--print-path window")));
+    QVERIFY(logged.contains(QStringLiteral("--print-path region")));
 }
 
 QTEST_MAIN(TestMainWindowSmoke)
