@@ -276,6 +276,25 @@ void TestConfigAndKeybinds::testInternalConflictAndRebind()
     QCOMPARE(mgr.binding(ActionId::ToggleGhost), QKeySequence(QStringLiteral("G")));
     QCOMPARE(mgr.binding(ActionId::TogglePin), QKeySequence(QStringLiteral("P")));
 
+    // Swapped keybindings must survive saveToConfig -> loadFromConfig round-trip.
+    QVERIFY(mgr.setBinding(ActionId::TogglePin, QKeySequence(QStringLiteral("G")), true));
+    QVERIFY(mgr.setBinding(ActionId::ToggleGhost, QKeySequence(QStringLiteral("P")), true));
+    AppConfig swappedCfg;
+    mgr.saveToConfig(swappedCfg);
+    KeybindManager swappedReloaded;
+    swappedReloaded.loadFromConfig(swappedCfg);
+    QCOMPARE(swappedReloaded.binding(ActionId::TogglePin), QKeySequence(QStringLiteral("G")));
+    QCOMPARE(swappedReloaded.binding(ActionId::ToggleGhost), QKeySequence(QStringLiteral("P")));
+
+    // Reserved entry in hand-edited config falls back to default when conflict-free.
+    swappedCfg.keybindings.insert(QStringLiteral("ai_fill"), QStringLiteral("Meta+H"));
+    swappedReloaded.loadFromConfig(swappedCfg);
+    QCOMPARE(swappedReloaded.binding(ActionId::AiFill), QKeySequence(QStringLiteral("F")));
+    QCOMPARE(swappedReloaded.binding(ActionId::TogglePin), QKeySequence(QStringLiteral("G")));
+    QCOMPARE(swappedReloaded.binding(ActionId::ToggleGhost), QKeySequence(QStringLiteral("P")));
+
+    mgr.resetToDefaults();
+
     // matchKeyEvent checks.
     QKeyEvent ctrlEq(QEvent::KeyPress, Qt::Key_Equal, Qt::ControlModifier);
     QCOMPARE(mgr.matchKeyEvent(&ctrlEq), std::optional<ActionId>(ActionId::ZoomIn));

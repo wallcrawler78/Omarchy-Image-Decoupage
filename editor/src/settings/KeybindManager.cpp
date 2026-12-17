@@ -325,14 +325,19 @@ QString KeybindManager::hyprlandBindLine(const QString& shortcut, const QString&
 void KeybindManager::loadFromConfig(const AppConfig& cfg)
 {
     m_bindings.clear();
+    // Pass 1: only assign defaults to actions absent from cfg.keybindings so
+    // swapped shortcuts present in cfg.keybindings do not collide with defaults.
     for (const ActionMeta& meta : allActions()) {
-        if (cfg.keybindings.contains(meta.key) && cfg.keybindings.value(meta.key).trimmed().isEmpty()) {
+        if (cfg.keybindings.contains(meta.key)) {
             m_bindings.insert(meta.id, QKeySequence{});
         } else {
             m_bindings.insert(meta.id, normalizeSequence(QKeySequence(meta.defaultShortcut)));
         }
     }
 
+    // Pass 2: apply configured bindings; record malformed/reserved/conflicting
+    // non-empty entries so Pass 3 can restore defaults where safe.
+    QList<ActionId> fallbackCandidates;
     for (auto it = cfg.keybindings.constBegin(); it != cfg.keybindings.constEnd(); ++it) {
         const auto idOpt = actionFromKey(it.key());
         if (!idOpt.has_value()) {
@@ -343,14 +348,23 @@ void KeybindManager::loadFromConfig(const AppConfig& cfg)
             continue;
         }
         const QKeySequence seq = normalizeSequence(QKeySequence::fromString(it.value(), QKeySequence::PortableText));
-        if (seq.isEmpty()) {
-            continue;
-        }
-        const ConflictInfo conflict = checkConflict(*idOpt, seq);
-        if (conflict.hasConflict) {
+        if (seq.isEmpty() || checkConflict(*idOpt, seq).hasConflict) {
+            fallbackCandidates.append(*idOpt);
             continue;
         }
         m_bindings.insert(*idOpt, seq);
+    }
+
+    // Pass 3: restore conflict-free defaults for rejected non-empty config entries.
+    for (const ActionId id : fallbackCandidates) {
+        const auto metaOpt = metaForAction(id);
+        if (!metaOpt.has_value()) {
+            continue;
+        }
+        const QKeySequence defSeq = normalizeSequence(QKeySequence(metaOpt->defaultShortcut));
+        if (!defSeq.isEmpty() && !checkConflict(id, defSeq).hasConflict) {
+            m_bindings.insert(id, defSeq);
+        }
     }
 
     emit bindingsChanged();
