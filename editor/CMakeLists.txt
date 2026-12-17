@@ -24,6 +24,8 @@ add_library(decoupage_core STATIC
     src/core/UndoCommands.cpp
     src/core/Exporter.h
     src/core/Exporter.cpp
+    src/core/SessionStore.h
+    src/core/SessionStore.cpp
     src/theme/OmarchyTheme.h
     src/theme/OmarchyTheme.cpp
     src/theme/IconLoader.h
@@ -80,3 +82,4 @@ add_decoupage_test(test_config_and_keybinds tests/test_config_and_keybinds.cpp)
 add_decoupage_test(test_slice_graph tests/test_slice_graph.cpp)
 add_decoupage_test(test_chunk_physics tests/test_chunk_physics.cpp)
 add_decoupage_test(test_markup_undo_export tests/test_markup_undo_export.cpp)
+add_decoupage_test(test_session_store tests/test_session_store.cpp)
